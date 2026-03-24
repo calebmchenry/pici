@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Nectar
+.nectar/
+
+# Go build artifacts
+/pici
+*.exe
+*.test
+*.out
+
+# Frontend dependencies and generated assets
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+!web/dist/index.html

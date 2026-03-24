@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/calebmchenry/pici/blob/main/pici.schema.json",
+  "title": "Pici Annotation File",
+  "description": "Schema for .pici.json files produced by pici.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "image",
+    "width",
+    "height",
+    "annotations"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Schema reference for editor tooling and validation.",
+      "minLength": 1
+    },
+    "image": {
+      "type": "string",
+      "description": "Relative path from this .pici.json file to the image.",
+      "minLength": 1
+    },
+    "width": {
+      "type": "integer",
+      "description": "Image width in pixels at annotation time.",
+      "minimum": 1
+    },
+    "height": {
+      "type": "integer",
+      "description": "Image height in pixels at annotation time.",
+      "minimum": 1
+    },
+    "annotations": {
+      "type": "array",
+      "description": "Ordered annotation list.",
+      "items": {
+        "$ref": "#/$defs/annotation"
+      }
+    }
+  },
+  "$defs": {
+    "annotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "x",
+        "y",
+        "comment"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable short unique annotation identifier.",
+          "minLength": 1
+        },
+        "x": {
+          "type": "integer",
+          "description": "X coordinate in original image space.",
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "description": "Y coordinate in original image space.",
+          "minimum": 0
+        },
+        "comment": {
+          "type": "string",
+          "description": "User-authored annotation text."
+        }
+      }
+    }
+  }
+}

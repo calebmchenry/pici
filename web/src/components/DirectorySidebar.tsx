@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { buildPathTree } from "../lib/treeUtils";
 import type { FileEntry, TreeNode } from "../types";
 
@@ -7,6 +7,25 @@ interface DirectorySidebarProps {
   currentPath: string | null;
   onSelect: (path: string) => void;
 }
+
+interface VisibleTreeItem {
+  key: string;
+  kind: "folder" | "file";
+  path: string;
+  depth: number;
+  parentFolderPath: string | null;
+}
+
+const SIDEBAR_NAVIGATION_KEYS = new Set([
+  "ArrowDown",
+  "ArrowUp",
+  "ArrowRight",
+  "ArrowLeft",
+  "Home",
+  "End",
+  "Enter",
+  " "
+]);
 
 function classNames(...values: Array<string | false>): string {
   return values.filter(Boolean).join(" ");
@@ -38,11 +57,51 @@ function ancestorFolders(path: string | null): string[] {
   return folders;
 }
 
+function collectVisibleTreeItems(
+  nodes: TreeNode[],
+  depth: number,
+  parentPath: string,
+  expandedFolders: Set<string>,
+  output: VisibleTreeItem[]
+) {
+  for (const node of nodes) {
+    if (node.children) {
+      const folderPath = parentPath ? `${parentPath}/${node.name}` : node.name;
+      output.push({
+        key: `folder:${folderPath}`,
+        kind: "folder",
+        path: folderPath,
+        depth,
+        parentFolderPath: parentPath || null
+      });
+      if (expandedFolders.has(folderPath)) {
+        collectVisibleTreeItems(node.children, depth + 1, folderPath, expandedFolders, output);
+      }
+      continue;
+    }
+
+    const filePath = node.path;
+    if (!filePath) {
+      continue;
+    }
+
+    output.push({
+      key: `file:${filePath}`,
+      kind: "file",
+      path: filePath,
+      depth,
+      parentFolderPath: parentPath || null
+    });
+  }
+}
+
 export function DirectorySidebar(props: DirectorySidebarProps) {
   const tree = useMemo(() => buildPathTree(props.files.map((file) => file.path)), [props.files]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
     () => new Set(ancestorFolders(props.currentPath))
   );
+  const [focusedIndex, setFocusedIndex] = useState(0);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     const nextAncestors = ancestorFolders(props.currentPath);
@@ -64,7 +123,73 @@ export function DirectorySidebar(props: DirectorySidebarProps) {
     });
   }, [props.currentPath]);
 
-  const toggleFolder = (folderPath: string) => {
+  const visibleItems = useMemo(() => {
+    const items: VisibleTreeItem[] = [];
+    collectVisibleTreeItems(tree, 0, "", expandedFolders, items);
+    return items;
+  }, [tree, expandedFolders]);
+
+  const itemIndexByKey = useMemo(() => {
+    const next = new Map<string, number>();
+    visibleItems.forEach((item, index) => {
+      next.set(item.key, index);
+    });
+    return next;
+  }, [visibleItems]);
+
+  useEffect(() => {
+    itemRefs.current = itemRefs.current.slice(0, visibleItems.length);
+
+    if (visibleItems.length === 0) {
+      setFocusedIndex(0);
+      return;
+    }
+
+    setFocusedIndex((current) => {
+      if (current < 0) {
+        return 0;
+      }
+      if (current >= visibleItems.length) {
+        return visibleItems.length - 1;
+      }
+      return current;
+    });
+  }, [visibleItems]);
+
+  useEffect(() => {
+    if (!props.currentPath) {
+      return;
+    }
+
+    const normalizedCurrentPath = normalizePath(props.currentPath);
+    const selectedIndex = visibleItems.findIndex(
+      (item) => item.kind === "file" && item.path === normalizedCurrentPath
+    );
+    if (selectedIndex >= 0) {
+      setFocusedIndex(selectedIndex);
+    }
+  }, [props.currentPath, visibleItems]);
+
+  const setFolderExpanded = useCallback((folderPath: string, expanded: boolean) => {
+    setExpandedFolders((current) => {
+      const next = new Set(current);
+      if (expanded) {
+        if (next.has(folderPath)) {
+          return current;
+        }
+        next.add(folderPath);
+        return next;
+      }
+
+      if (!next.has(folderPath)) {
+        return current;
+      }
+      next.delete(folderPath);
+      return next;
+    });
+  }, []);
+
+  const toggleFolder = useCallback((folderPath: string) => {
     setExpandedFolders((current) => {
       const next = new Set(current);
       if (next.has(folderPath)) {
@@ -74,7 +199,126 @@ export function DirectorySidebar(props: DirectorySidebarProps) {
       }
       return next;
     });
-  };
+  }, []);
+
+  const focusItem = useCallback(
+    (index: number) => {
+      if (visibleItems.length === 0) {
+        return;
+      }
+
+      const nextIndex = Math.min(Math.max(index, 0), visibleItems.length - 1);
+      setFocusedIndex(nextIndex);
+      itemRefs.current[nextIndex]?.focus();
+    },
+    [visibleItems.length]
+  );
+
+  const activateItem = useCallback(
+    (item: VisibleTreeItem) => {
+      if (item.kind === "folder") {
+        toggleFolder(item.path);
+        return;
+      }
+
+      props.onSelect(item.path);
+    },
+    [props, toggleFolder]
+  );
+
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent) => {
+      if (!SIDEBAR_NAVIGATION_KEYS.has(event.key)) {
+        return;
+      }
+
+      let currentIndex = focusedIndex;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const rawIndex = target.getAttribute("data-sidebar-index");
+        if (rawIndex !== null) {
+          const parsedIndex = Number(rawIndex);
+          if (
+            Number.isInteger(parsedIndex) &&
+            parsedIndex >= 0 &&
+            parsedIndex < visibleItems.length
+          ) {
+            currentIndex = parsedIndex;
+            if (parsedIndex !== focusedIndex) {
+              setFocusedIndex(parsedIndex);
+            }
+          }
+        }
+      }
+
+      const item = visibleItems[currentIndex];
+      if (!item) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (event.key === "ArrowDown") {
+        if (currentIndex < visibleItems.length - 1) {
+          focusItem(currentIndex + 1);
+        }
+        return;
+      }
+
+      if (event.key === "ArrowUp") {
+        if (currentIndex > 0) {
+          focusItem(currentIndex - 1);
+        }
+        return;
+      }
+
+      if (event.key === "Home") {
+        focusItem(0);
+        return;
+      }
+
+      if (event.key === "End") {
+        focusItem(visibleItems.length - 1);
+        return;
+      }
+
+      if (event.key === "Enter" || event.key === " ") {
+        activateItem(item);
+        return;
+      }
+
+      if (event.key === "ArrowRight") {
+        if (item.kind === "folder" && !expandedFolders.has(item.path)) {
+          setFolderExpanded(item.path, true);
+        }
+        return;
+      }
+
+      if (event.key === "ArrowLeft") {
+        if (item.kind === "folder" && expandedFolders.has(item.path)) {
+          setFolderExpanded(item.path, false);
+          return;
+        }
+
+        if (item.parentFolderPath) {
+          const parentIndex = itemIndexByKey.get(`folder:${item.parentFolderPath}`);
+          if (typeof parentIndex === "number") {
+            focusItem(parentIndex);
+          }
+        }
+      }
+    },
+    [
+      activateItem,
+      expandedFolders,
+      focusItem,
+      focusedIndex,
+      itemIndexByKey,
+      setFolderExpanded,
+      visibleItems
+    ]
+  );
 
   const renderNodes = (nodes: TreeNode[], depth: number, parentPath: string) =>
     nodes.map((node) => {
@@ -82,21 +326,46 @@ export function DirectorySidebar(props: DirectorySidebarProps) {
 
       if (node.children) {
         const folderPath = parentPath ? `${parentPath}/${node.name}` : node.name;
+        const itemKey = `folder:${folderPath}`;
+        const itemIndex = itemIndexByKey.get(itemKey);
+        if (typeof itemIndex !== "number") {
+          return null;
+        }
         const expanded = expandedFolders.has(folderPath);
         return (
-          <li key={`folder:${folderPath}`} className="sidebar-tree-node">
+          <li
+            key={itemKey}
+            className="sidebar-tree-node"
+            role="treeitem"
+            aria-expanded={expanded}
+            aria-level={depth + 1}
+            aria-label={node.name}
+          >
             <button
               type="button"
               className="sidebar-folder-button"
               style={rowStyle}
               aria-expanded={expanded}
-              onClick={() => toggleFolder(folderPath)}
+              data-sidebar-index={itemIndex}
+              tabIndex={itemIndex === focusedIndex ? 0 : -1}
+              onClick={() => {
+                setFocusedIndex(itemIndex);
+                toggleFolder(folderPath);
+              }}
+              onFocus={() => setFocusedIndex(itemIndex)}
+              ref={(element) => {
+                itemRefs.current[itemIndex] = element;
+              }}
             >
               <span className={classNames("sidebar-chevron", expanded && "sidebar-chevron-expanded")} aria-hidden="true" />
               <span className="sidebar-folder-icon" aria-hidden="true" />
               <span className="sidebar-node-label">{node.name}</span>
             </button>
-            {expanded ? <ul className="sidebar-tree sidebar-tree-nested">{renderNodes(node.children, depth + 1, folderPath)}</ul> : null}
+            {expanded ? (
+              <ul className="sidebar-tree sidebar-tree-nested" role="group">
+                {renderNodes(node.children, depth + 1, folderPath)}
+              </ul>
+            ) : null}
           </li>
         );
       }
@@ -106,16 +375,37 @@ export function DirectorySidebar(props: DirectorySidebarProps) {
         return null;
       }
 
+      const itemKey = `file:${filePath}`;
+      const itemIndex = itemIndexByKey.get(itemKey);
+      if (typeof itemIndex !== "number") {
+        return null;
+      }
       const isActive = filePath === props.currentPath;
       return (
-        <li key={`file:${filePath}`} className="sidebar-tree-node">
+        <li
+          key={itemKey}
+          className="sidebar-tree-node"
+          role="treeitem"
+          aria-level={depth + 1}
+          aria-selected={isActive}
+          aria-label={node.name}
+        >
           <button
             type="button"
             className={classNames("sidebar-file-button", isActive && "sidebar-file-button-active")}
             style={rowStyle}
             aria-label={node.name}
             aria-pressed={isActive}
-            onClick={() => props.onSelect(filePath)}
+            data-sidebar-index={itemIndex}
+            tabIndex={itemIndex === focusedIndex ? 0 : -1}
+            onClick={() => {
+              setFocusedIndex(itemIndex);
+              props.onSelect(filePath);
+            }}
+            onFocus={() => setFocusedIndex(itemIndex)}
+            ref={(element) => {
+              itemRefs.current[itemIndex] = element;
+            }}
           >
             <img
               className="sidebar-thumbnail"
@@ -131,7 +421,7 @@ export function DirectorySidebar(props: DirectorySidebarProps) {
 
   return (
     <aside className="sidebar" aria-label="Directory images">
-      <ul className="sidebar-tree">
+      <ul className="sidebar-tree" role="tree" onKeyDown={handleKeyDown}>
         {renderNodes(tree, 0, "")}
       </ul>
     </aside>

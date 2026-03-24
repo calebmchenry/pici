@@ -62,4 +62,91 @@ describe("DirectorySidebar", () => {
       expect(screen.getByRole("button", { name: "charlie.png" }).className).toContain("sidebar-file-button-active");
     });
   });
+
+  it("moves focus with ArrowDown and ArrowUp through visible sidebar items", () => {
+    render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
+
+    const subFolder = screen.getByRole("button", { name: "sub" });
+    const alpha = screen.getByRole("button", { name: "alpha.png" });
+
+    subFolder.focus();
+    expect(document.activeElement).toBe(subFolder);
+
+    fireEvent.keyDown(subFolder, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(alpha);
+
+    fireEvent.keyDown(alpha, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(subFolder);
+  });
+
+  it("stops at the last visible item on ArrowDown", () => {
+    render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
+
+    const alpha = screen.getByRole("button", { name: "alpha.png" });
+    alpha.focus();
+    expect(document.activeElement).toBe(alpha);
+
+    fireEvent.keyDown(alpha, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(alpha);
+  });
+
+  it("selects the focused file on Enter", () => {
+    const onSelect = vi.fn();
+    render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={onSelect} />);
+
+    const alpha = screen.getByRole("button", { name: "alpha.png" });
+    alpha.focus();
+
+    fireEvent.keyDown(alpha, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith("alpha.png");
+  });
+
+  it("toggles folders on Enter", () => {
+    render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
+
+    const subFolder = screen.getByRole("button", { name: "sub" });
+    subFolder.focus();
+    expect(subFolder.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.keyDown(subFolder, { key: "Enter" });
+    expect(subFolder.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "bravo.png" })).toBeTruthy();
+
+    fireEvent.keyDown(subFolder, { key: "Enter" });
+    expect(subFolder.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("expands on ArrowRight and collapses on ArrowLeft", () => {
+    render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
+
+    const subFolder = screen.getByRole("button", { name: "sub" });
+    subFolder.focus();
+    expect(subFolder.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.keyDown(subFolder, { key: "ArrowRight" });
+    expect(subFolder.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.keyDown(subFolder, { key: "ArrowLeft" });
+    expect(subFolder.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps arrow-key events scoped to the sidebar when focused", () => {
+    render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
+
+    let documentKeydownCalls = 0;
+    const handler = () => {
+      documentKeydownCalls += 1;
+    };
+    document.addEventListener("keydown", handler);
+
+    try {
+      const subFolder = screen.getByRole("button", { name: "sub" });
+      subFolder.focus();
+
+      fireEvent.keyDown(subFolder, { key: "ArrowDown" });
+      expect(documentKeydownCalls).toBe(0);
+    } finally {
+      document.removeEventListener("keydown", handler);
+    }
+  });
 });

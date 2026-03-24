@@ -84,6 +84,13 @@ body {
   background: rgba(149, 160, 181, 0.12);
 }
 
+.sidebar-folder-button:focus-visible,
+.sidebar-file-button:focus-visible {
+  outline: 2px solid rgba(255, 159, 90, 0.95);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px rgba(255, 159, 90, 0.28);
+}
+
 .sidebar-file-button-active {
   border-color: rgba(255, 159, 90, 0.42);
   box-shadow: inset 3px 0 0 var(--accent-start);
@@ -172,6 +179,11 @@ body {
   display: flex;
   align-items: center;
   gap: 0.6rem;
+}
+
+.top-bar-actions button:focus-visible {
+  outline: 2px solid rgba(255, 159, 90, 0.95);
+  outline-offset: 2px;
 }
 
 .top-bar h1 {
@@ -348,6 +360,15 @@ body {
   box-shadow:
     0 0 0 2px rgba(30, 30, 34, 0.95),
     0 0 0 4px rgba(255, 159, 90, 0.72),
+    0 10px 20px rgba(255, 111, 87, 0.36);
+}
+
+.marker:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px rgba(30, 30, 34, 0.95),
+    0 0 0 4px rgba(255, 159, 90, 0.72),
+    0 0 0 6px rgba(255, 218, 190, 0.62),
     0 10px 20px rgba(255, 111, 87, 0.36);
 }
 

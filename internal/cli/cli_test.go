@@ -488,6 +488,73 @@ func TestCatCommandMixedFileAndDirectory(t *testing.T) {
 	}
 }
 
+func TestAnnotateWithNonexistentPath(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
+	})
+	openBrowser = func(string) error { return nil }
+
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
+		t.Fatal("startServer should not be called for missing target")
+		return nil
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		t.Fatal("createListener should not be called for missing target")
+		return nil, nil
+	}
+
+	missingPath := filepath.Join(t.TempDir(), "missing.png")
+
+	cmd := NewRootCommand()
+	_, _, err := executeCommand(cmd, "annotate", missingPath)
+	if err == nil {
+		t.Fatal("expected error for missing annotate target")
+	}
+	if !strings.Contains(err.Error(), "target does not exist") {
+		t.Fatalf("expected missing-target error, got %v", err)
+	}
+}
+
+func TestAnnotateWithUnsupportedFileType(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
+	})
+	openBrowser = func(string) error { return nil }
+
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
+		t.Fatal("startServer should not be called for unsupported file type")
+		return nil
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		t.Fatal("createListener should not be called for unsupported file type")
+		return nil, nil
+	}
+
+	filePath := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(filePath, []byte("not-an-image"), 0o644); err != nil {
+		t.Fatalf("write unsupported file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	_, _, err := executeCommand(cmd, "annotate", filePath)
+	if err == nil {
+		t.Fatal("expected error for unsupported file type")
+	}
+	if !strings.Contains(err.Error(), "unsupported image type") {
+		t.Fatalf("expected unsupported-type error, got %v", err)
+	}
+}
+
 func TestAnnotateNoArgs(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener
@@ -654,6 +721,9 @@ func TestAnnotateWithDirectoryNoImages(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no supported images found in directory") {
 		t.Fatalf("expected empty directory error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "supported extensions") {
+		t.Fatalf("expected supported extension list in error, got %v", err)
 	}
 }
 

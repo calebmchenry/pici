@@ -16,6 +16,8 @@ import (
 var startServer = server.Start
 var createListener = net.Listen
 
+const supportedImageExtensions = ".png, .jpg, .jpeg, .gif, .webp"
+
 func newAnnotateCommand() *cobra.Command {
 	var port int
 	var outDir string
@@ -126,8 +128,9 @@ func resolveSessionOptions(target string, outDir string) (server.SessionOptions,
 func resolveFileOptions(target string, outDir string) (server.SessionOptions, error) {
 	if !annotations.IsSupportedImageExtension(target) {
 		return server.SessionOptions{}, fmt.Errorf(
-			"unsupported image type for %s (supported: .png, .jpg, .jpeg, .gif, .webp)",
+			"unsupported image type for %s (supported extensions: %s)",
 			target,
+			supportedImageExtensions,
 		)
 	}
 	if _, _, err := annotations.ImageDimensions(target); err != nil {
@@ -149,8 +152,9 @@ func resolveDirectoryOptions(rootDir string, outDir string) (server.SessionOptio
 	}
 	if len(images) == 0 {
 		return server.SessionOptions{}, fmt.Errorf(
-			"no supported images found in directory %s (supported: .png, .jpg, .jpeg, .gif, .webp)",
+			"no supported images found in directory %s (supported extensions: %s)",
 			rootDir,
+			supportedImageExtensions,
 		)
 	}
 

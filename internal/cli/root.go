@@ -9,12 +9,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var errNotImplemented = errors.New("not yet implemented")
 var errCommandFailed = errors.New("command failed")
 
 func Execute() {
 	if err := NewRootCommand().Execute(); err != nil {
-		if errors.Is(err, errNotImplemented) || errors.Is(err, errCommandFailed) {
+		if errors.Is(err, errCommandFailed) {
 			os.Exit(1)
 		}
 
@@ -53,9 +52,4 @@ func NewRootCommand() *cobra.Command {
 	)
 
 	return cmd
-}
-
-func printNotImplemented(cmd *cobra.Command) error {
-	fmt.Fprintln(cmd.ErrOrStderr(), "not yet implemented")
-	return errNotImplemented
 }

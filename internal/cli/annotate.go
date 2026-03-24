@@ -19,6 +19,7 @@ var createListener = net.Listen
 func newAnnotateCommand() *cobra.Command {
 	var port int
 	var outDir string
+	var noOpen bool
 
 	cmd := &cobra.Command{
 		Use:   "annotate [file|dir]",
@@ -57,6 +58,12 @@ func newAnnotateCommand() *cobra.Command {
 				options.Target,
 				resolvedPort,
 			)
+			if !noOpen && shouldAutoOpen() {
+				url := fmt.Sprintf("http://localhost:%d", resolvedPort)
+				if err := openBrowser(url); err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not open browser: %v\n", err)
+				}
+			}
 
 			if err := startServer(listener, options); err != nil {
 				return fmt.Errorf("failed to start annotate server on %s: %w", listener.Addr().String(), err)
@@ -68,6 +75,7 @@ func newAnnotateCommand() *cobra.Command {
 
 	cmd.Flags().IntVar(&port, "port", 8080, "Port for the local HTTP server")
 	cmd.Flags().StringVar(&outDir, "out", "", "Directory where .pici.json files are saved")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "Do not open the browser automatically")
 
 	return cmd
 }

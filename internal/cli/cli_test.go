@@ -491,10 +491,13 @@ func TestCatCommandMixedFileAndDirectory(t *testing.T) {
 func TestAnnotateNoArgs(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
 	t.Cleanup(func() {
 		startServer = originalStartServer
 		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
 	})
+	openBrowser = func(string) error { return nil }
 
 	dir := t.TempDir()
 	if err := writeCLIImage(filepath.Join(dir, "b.png")); err != nil {
@@ -564,10 +567,13 @@ func TestAnnotateNoArgs(t *testing.T) {
 func TestAnnotateWithDirectory(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
 	t.Cleanup(func() {
 		startServer = originalStartServer
 		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
 	})
+	openBrowser = func(string) error { return nil }
 
 	root := t.TempDir()
 	targetDir := filepath.Join(root, "images")
@@ -619,10 +625,13 @@ func TestAnnotateWithDirectory(t *testing.T) {
 func TestAnnotateWithDirectoryNoImages(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
 	t.Cleanup(func() {
 		startServer = originalStartServer
 		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
 	})
+	openBrowser = func(string) error { return nil }
 
 	startServer = func(_ net.Listener, _ server.SessionOptions) error {
 		t.Fatal("startServer should not be called when no images are found")
@@ -767,10 +776,13 @@ func TestDiscoverDirectoryImagesRespectsMaxDepth(t *testing.T) {
 func TestAnnotateWithDirectoryOnlyNestedImages(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
 	t.Cleanup(func() {
 		startServer = originalStartServer
 		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
 	})
+	openBrowser = func(string) error { return nil }
 
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
@@ -811,10 +823,13 @@ func TestAnnotateWithDirectoryOnlyNestedImages(t *testing.T) {
 func TestAnnotateOutDirFlag(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
 	t.Cleanup(func() {
 		startServer = originalStartServer
 		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
 	})
+	openBrowser = func(string) error { return nil }
 
 	dir := t.TempDir()
 	target := filepath.Join(dir, "photo.png")
@@ -854,10 +869,13 @@ func TestAnnotateOutDirFlag(t *testing.T) {
 func TestAnnotateOutDirMustExist(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
 	t.Cleanup(func() {
 		startServer = originalStartServer
 		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
 	})
+	openBrowser = func(string) error { return nil }
 
 	startServer = func(_ net.Listener, _ server.SessionOptions) error {
 		t.Fatal("startServer should not be called for invalid --out")
@@ -887,10 +905,13 @@ func TestAnnotateOutDirMustExist(t *testing.T) {
 func TestAnnotateFileStillWorks(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
 	t.Cleanup(func() {
 		startServer = originalStartServer
 		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
 	})
+	openBrowser = func(string) error { return nil }
 
 	dir := t.TempDir()
 	target := filepath.Join(dir, "photo.png")
@@ -938,10 +959,13 @@ func TestAnnotateFileStillWorks(t *testing.T) {
 func TestAnnotateAcceptsPortZero(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
 	t.Cleanup(func() {
 		startServer = originalStartServer
 		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
 	})
+	openBrowser = func(string) error { return nil }
 
 	dir := t.TempDir()
 	target := filepath.Join(dir, "photo.png")
@@ -980,6 +1004,363 @@ func TestAnnotateAcceptsPortZero(t *testing.T) {
 	}
 	if strings.TrimSpace(stderr) != "" {
 		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestAnnotateAutoOpenDirectoryMode(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
+	})
+	configureAutoOpenEnvForTest(t)
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
+		return nil
+	}
+
+	var openedURL string
+	openBrowser = func(url string) error {
+		openedURL = url
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "annotate", dir)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if openedURL != "http://localhost:8080" {
+		t.Fatalf("expected auto-open URL to use resolved port, got %q", openedURL)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestAnnotateAutoOpenFileMode(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
+	})
+	configureAutoOpenEnvForTest(t)
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
+		return nil
+	}
+
+	var openedURL string
+	openBrowser = func(url string) error {
+		openedURL = url
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "annotate", target)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if openedURL != "http://localhost:8080" {
+		t.Fatalf("expected auto-open URL to use resolved port, got %q", openedURL)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestAnnotateNoOpenSuppressesAutoOpen(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
+	})
+	configureAutoOpenEnvForTest(t)
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
+		return nil
+	}
+
+	calls := 0
+	openBrowser = func(_ string) error {
+		calls++
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "annotate", "--no-open", target)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("expected --no-open to suppress auto-open, got %d calls", calls)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestAnnotateAutoOpenUsesResolvedPortForPortZero(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
+	})
+	configureAutoOpenEnvForTest(t)
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 43123},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
+		return nil
+	}
+
+	var openedURL string
+	openBrowser = func(url string) error {
+		openedURL = url
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, _, err := executeCommand(cmd, "annotate", "--port", "0", target)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if openedURL != "http://localhost:43123" {
+		t.Fatalf("expected auto-open URL to use listener port, got %q", openedURL)
+	}
+}
+
+func TestAnnotateAutoOpenFailureWarnsAndContinues(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
+	})
+	configureAutoOpenEnvForTest(t)
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
+	serverStarted := false
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
+		serverStarted = true
+		return nil
+	}
+
+	openBrowser = func(string) error {
+		return errors.New("launcher unavailable")
+	}
+
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "annotate", target)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if !serverStarted {
+		t.Fatal("expected server to start even when browser launch fails")
+	}
+	if !strings.Contains(stderr, "Warning: could not open browser") {
+		t.Fatalf("expected launch warning in stderr, got %q", stderr)
+	}
+	if !strings.Contains(stderr, "launcher unavailable") {
+		t.Fatalf("expected underlying launch error in stderr, got %q", stderr)
+	}
+}
+
+func TestAnnotateAutoOpenSuppressedByCI(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
+	})
+	unsetEnvForTest(t, "CI", "PICI_NO_OPEN", "SSH_CLIENT", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY")
+	if runtime.GOOS == "linux" {
+		t.Setenv("DISPLAY", ":0")
+	}
+	t.Setenv("CI", "1")
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
+		return nil
+	}
+
+	calls := 0
+	openBrowser = func(_ string) error {
+		calls++
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "annotate", target)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("expected CI to suppress auto-open, got %d calls", calls)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestAnnotateAutoOpenSuppressedByPiciNoOpen(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
+	})
+	unsetEnvForTest(t, "CI", "PICI_NO_OPEN", "SSH_CLIENT", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY")
+	if runtime.GOOS == "linux" {
+		t.Setenv("DISPLAY", ":0")
+	}
+	t.Setenv("PICI_NO_OPEN", "1")
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
+		return nil
+	}
+
+	calls := 0
+	openBrowser = func(_ string) error {
+		calls++
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "annotate", target)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("expected PICI_NO_OPEN=1 to suppress auto-open, got %d calls", calls)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestAnnotateHelpIncludesNoOpenFlag(t *testing.T) {
+	cmd := NewRootCommand()
+	stdout, _, err := executeCommand(cmd, "annotate", "--help")
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if !strings.Contains(stdout, "--no-open") {
+		t.Fatalf("expected --no-open flag in help output, got %q", stdout)
+	}
+}
+
+func configureAutoOpenEnvForTest(t *testing.T) {
+	t.Helper()
+
+	unsetEnvForTest(t, "CI", "PICI_NO_OPEN", "SSH_CLIENT", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY")
+	if runtime.GOOS == "linux" {
+		t.Setenv("WAYLAND_DISPLAY", "wayland-0")
 	}
 }
 

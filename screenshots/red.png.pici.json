@@ -1,0 +1,14 @@
+{
+  "$schema": "https://github.com/calebmchenry/pici/blob/main/pici.schema.json",
+  "image": "red.png",
+  "width": 100,
+  "height": 100,
+  "annotations": [
+    {
+      "id": "a0bb4a8b-211d-47e7-9062-748d93057f5f",
+      "x": 50,
+      "y": 50,
+      "comment": "Test annotation"
+    }
+  ]
+}

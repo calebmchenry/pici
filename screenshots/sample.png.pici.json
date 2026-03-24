@@ -1,0 +1,32 @@
+{
+  "$schema": "https://raw.githubusercontent.com/calebmchenry/pici/main/pici.schema.json",
+  "image": "sample.png",
+  "width": 800,
+  "height": 600,
+  "annotations": [
+    {
+      "id": "13f0c8f3-3863-46a9-9daa-3e564c6d99ed",
+      "x": 240,
+      "y": 239,
+      "comment": "This is a test comment for UI review"
+    },
+    {
+      "id": "1eb9191f-f5ca-4f1e-872e-d003e73b4ee8",
+      "x": 560,
+      "y": 360,
+      "comment": "Second annotation"
+    },
+    {
+      "id": "654862",
+      "x": 597,
+      "y": 163,
+      "comment": ""
+    },
+    {
+      "id": "73695d",
+      "x": 153,
+      "y": 194,
+      "comment": ""
+    }
+  ]
+}

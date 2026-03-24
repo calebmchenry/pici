@@ -11,7 +11,11 @@
 *.out
 internal/schema/pici.schema.json
 
-# Frontend dependencies and generated assets
+# Dependencies
+node_modules/
+
+# Test artifacts
+test-results/
 web/node_modules/
 web/dist/*
 !web/dist/.gitkeep

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/calebmchenry/pici/main/pici.schema.json",
+  "image": "icons-scattered.png",
+  "width": 960,
+  "height": 640,
+  "annotations": [
+    {
+      "id": "11f300",
+      "x": 827,
+      "y": 349,
+      "comment": "Icon 1"
+    },
+    {
+      "id": "17968f",
+      "x": 274,
+      "y": 412,
+      "comment": "Icon 2"
+    },
+    {
+      "id": "57b100",
+      "x": 172,
+      "y": 150,
+      "comment": "Icon 3"
+    }
+  ]
+}

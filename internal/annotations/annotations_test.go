@@ -186,6 +186,27 @@ func TestOutputAnnotationPathSet(t *testing.T) {
 	}
 }
 
+func TestOutputAnnotationPathNestedRelativePath(t *testing.T) {
+	t.Parallel()
+
+	outDir := filepath.Join("/tmp", "annotations")
+	want := filepath.Join(outDir, "sub", "dir", "img.png.pici.json")
+	if got := OutputAnnotationPath(filepath.Join("sub", "dir", "img.png"), outDir); got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+func TestOutputAnnotationPathAvoidsBasenameCollisions(t *testing.T) {
+	t.Parallel()
+
+	outDir := filepath.Join("/tmp", "annotations")
+	first := OutputAnnotationPath(filepath.Join("cats", "cover.png"), outDir)
+	second := OutputAnnotationPath(filepath.Join("dogs", "cover.png"), outDir)
+	if first == second {
+		t.Fatalf("expected unique output paths for nested images, got %q", first)
+	}
+}
+
 func TestSaveCreatesMissingParentDirectories(t *testing.T) {
 	t.Parallel()
 

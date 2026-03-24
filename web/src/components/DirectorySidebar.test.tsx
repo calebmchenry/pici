@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DirectorySidebar } from "./DirectorySidebar";
 
 const FILES = [
   { name: "alpha.png", path: "alpha.png" },
-  { name: "bravo.jpg", path: "bravo.jpg" }
+  { name: "bravo.png", path: "sub/bravo.png" },
+  { name: "charlie.png", path: "sub/deep/charlie.png" }
 ];
 
 describe("DirectorySidebar", () => {
@@ -12,27 +13,45 @@ describe("DirectorySidebar", () => {
     cleanup();
   });
 
-  it("renders file list entries", () => {
+  it("renders root files and folders from a nested tree", () => {
     render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
 
     expect(screen.getByText("alpha.png")).toBeTruthy();
-    expect(screen.getByText("bravo.jpg")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "sub" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "bravo.png" })).toBeNull();
   });
 
-  it("highlights the active item", () => {
-    render(<DirectorySidebar files={FILES} currentPath="bravo.jpg" onSelect={vi.fn()} />);
+  it("expands and collapses folders", () => {
+    render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
 
-    const activeButton = screen.getByRole("button", { name: "bravo.jpg" });
-    const inactiveButton = screen.getByRole("button", { name: "alpha.png" });
-    expect(activeButton.className).toContain("sidebar-item-active");
-    expect(inactiveButton.className).not.toContain("sidebar-item-active");
+    const subFolder = screen.getByRole("button", { name: "sub" });
+    expect(subFolder.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(subFolder);
+    expect(subFolder.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "bravo.png" })).toBeTruthy();
+
+    fireEvent.click(subFolder);
+    expect(subFolder.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "bravo.png" })).toBeNull();
   });
 
-  it("calls onSelect with the clicked path", () => {
+  it("calls onSelect with a nested file path", () => {
     const onSelect = vi.fn();
     render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={onSelect} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "bravo.jpg" }));
-    expect(onSelect).toHaveBeenCalledWith("bravo.jpg");
+    fireEvent.click(screen.getByRole("button", { name: "sub" }));
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+    expect(onSelect).toHaveBeenCalledWith("sub/bravo.png");
+  });
+
+  it("auto-expands active image ancestors and highlights active file", async () => {
+    render(<DirectorySidebar files={FILES} currentPath="sub/deep/charlie.png" onSelect={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "sub" }).getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByRole("button", { name: "deep" }).getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByRole("button", { name: "charlie.png" }).className).toContain("sidebar-file-button-active");
+    });
   });
 });

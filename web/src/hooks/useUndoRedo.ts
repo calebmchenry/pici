@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { isEditableElement } from "../lib/isEditableElement";
 
 const DEFAULT_MAX_DEPTH = 50;
 
@@ -140,10 +141,22 @@ export function useUndoRedo<T>(options: UseUndoRedoOptions<T>): UseUndoRedoResul
         return;
       }
 
-      event.preventDefault();
+      if (isEditableElement(document.activeElement)) {
+        return;
+      }
+
+      const history = historyRef.current;
       if (event.shiftKey) {
+        if (!canRedo(history)) {
+          return;
+        }
+        event.preventDefault();
         redo();
       } else {
+        if (!canUndo(history)) {
+          return;
+        }
+        event.preventDefault();
         undo();
       }
     };

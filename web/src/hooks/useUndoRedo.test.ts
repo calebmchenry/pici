@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from "@testing-library/preact";
+import { act, cleanup, render } from "@testing-library/preact";
 import { h } from "preact";
 import { useState } from "preact/hooks";
 import { afterEach, describe, expect, it } from "vitest";
@@ -101,6 +101,18 @@ function renderHarness(props: HarnessProps = {}): HarnessController {
   };
 }
 
+function dispatchKeyboardShortcut(init: KeyboardEventInit): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    ...init
+  });
+  act(() => {
+    document.dispatchEvent(event);
+  });
+  return event;
+}
+
 afterEach(() => {
   controller = null;
   cleanup();
@@ -191,7 +203,7 @@ describe("useUndoRedo", () => {
     expect(api.read().canUndo).toBe(false);
   });
 
-  it("supports Ctrl+Z and Ctrl+Shift+Z keyboard shortcuts", () => {
+  it("supports Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z keyboard shortcuts", () => {
     const api = renderHarness();
 
     act(() => {
@@ -199,10 +211,78 @@ describe("useUndoRedo", () => {
       api.push([annotation("a1"), annotation("a2")]);
     });
 
-    fireEvent.keyDown(document, { key: "z", ctrlKey: true });
+    let event = dispatchKeyboardShortcut({ key: "z", ctrlKey: true });
+    expect(event.defaultPrevented).toBe(true);
     expect(snapshotIds(api.read().annotations)).toEqual(["a1"]);
 
-    fireEvent.keyDown(document, { key: "Z", ctrlKey: true, shiftKey: true });
+    event = dispatchKeyboardShortcut({ key: "Z", metaKey: true, shiftKey: true });
+    expect(event.defaultPrevented).toBe(true);
     expect(snapshotIds(api.read().annotations)).toEqual(["a1", "a2"]);
+  });
+
+  it("does not handle undo shortcuts when focus is inside a textarea", () => {
+    const api = renderHarness();
+    const textarea = document.createElement("textarea");
+    document.body.appendChild(textarea);
+
+    act(() => {
+      api.reset([annotation("a1")]);
+      api.push([annotation("a1"), annotation("a2")]);
+    });
+
+    textarea.focus();
+    const event = dispatchKeyboardShortcut({ key: "z", ctrlKey: true });
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(snapshotIds(api.read().annotations)).toEqual(["a1", "a2"]);
+    textarea.remove();
+  });
+
+  it("does not handle undo shortcuts when focus is inside an input", () => {
+    const api = renderHarness();
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+
+    act(() => {
+      api.reset([annotation("a1")]);
+      api.push([annotation("a1"), annotation("a2")]);
+    });
+
+    input.focus();
+    const event = dispatchKeyboardShortcut({ key: "z", ctrlKey: true });
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(snapshotIds(api.read().annotations)).toEqual(["a1", "a2"]);
+    input.remove();
+  });
+
+  it("handles undo shortcuts when focused element is non-editable", () => {
+    const api = renderHarness();
+    const button = document.createElement("button");
+    document.body.appendChild(button);
+
+    act(() => {
+      api.reset([annotation("a1")]);
+      api.push([annotation("a1"), annotation("a2")]);
+    });
+
+    button.focus();
+    const event = dispatchKeyboardShortcut({ key: "z", ctrlKey: true });
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(snapshotIds(api.read().annotations)).toEqual(["a1"]);
+    button.remove();
+  });
+
+  it("does not prevent default when undo/redo history is empty", () => {
+    const api = renderHarness();
+
+    const undoEvent = dispatchKeyboardShortcut({ key: "z", ctrlKey: true });
+    expect(undoEvent.defaultPrevented).toBe(false);
+    expect(snapshotIds(api.read().annotations)).toEqual([]);
+
+    const redoEvent = dispatchKeyboardShortcut({ key: "z", ctrlKey: true, shiftKey: true });
+    expect(redoEvent.defaultPrevented).toBe(false);
+    expect(snapshotIds(api.read().annotations)).toEqual([]);
   });
 });

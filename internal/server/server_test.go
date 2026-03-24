@@ -148,6 +148,44 @@ func TestPathAwareImageEndpoint(t *testing.T) {
 	}
 }
 
+func TestPathAwareImageEndpointNestedPath(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	nestedDir := filepath.Join(root, "sub", "dir")
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatalf("create nested dir: %v", err)
+	}
+	imagePath := filepath.Join(nestedDir, "nested.png")
+	if err := writePNG(imagePath, 33, 21); err != nil {
+		t.Fatalf("write nested image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: root,
+		Target:  imagePath,
+		Images:  []string{"sub/dir/nested.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/image?path=sub/dir/nested.png")
+	if err != nil {
+		t.Fatalf("request /api/image: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+	config, _, err := image.DecodeConfig(resp.Body)
+	if err != nil {
+		t.Fatalf("decode image config: %v", err)
+	}
+	if config.Width != 33 || config.Height != 21 {
+		t.Fatalf("expected 33x21 image, got %dx%d", config.Width, config.Height)
+	}
+}
+
 func TestPathAwareMetaEndpoint(t *testing.T) {
 	t.Parallel()
 
@@ -319,7 +357,11 @@ func TestAnnotationsSaveWithOutDir(t *testing.T) {
 		t.Fatalf("create out dir: %v", err)
 	}
 
-	imagePath := filepath.Join(root, "photo.png")
+	nestedDir := filepath.Join(root, "sub", "dir")
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatalf("create nested dir: %v", err)
+	}
+	imagePath := filepath.Join(nestedDir, "photo.png")
 	if err := writePNG(imagePath, 30, 12); err != nil {
 		t.Fatalf("write image: %v", err)
 	}
@@ -328,11 +370,15 @@ func TestAnnotationsSaveWithOutDir(t *testing.T) {
 		Mode:    "directory",
 		RootDir: root,
 		Target:  imagePath,
-		Images:  []string{"photo.png"},
+		Images:  []string{"sub/dir/photo.png"},
 		OutDir:  outDir,
 	})
 
-	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations?path=photo.png", strings.NewReader(`{"annotations":[]}`))
+	req, err := http.NewRequest(
+		http.MethodPut,
+		ts.URL+"/api/annotations?path=sub/dir/photo.png",
+		strings.NewReader(`{"annotations":[{"id":"n-1","x":2,"y":3,"comment":"nested"}]}`),
+	)
 	if err != nil {
 		t.Fatalf("create put request: %v", err)
 	}
@@ -346,7 +392,7 @@ func TestAnnotationsSaveWithOutDir(t *testing.T) {
 		t.Fatalf("expected status 200, got %d", resp.StatusCode)
 	}
 
-	annotationPath := filepath.Join(outDir, "photo.png.pici.json")
+	annotationPath := filepath.Join(outDir, "sub", "dir", "photo.png.pici.json")
 	if _, err := os.Stat(annotationPath); err != nil {
 		t.Fatalf("expected annotation file in out dir, got %v", err)
 	}
@@ -362,6 +408,25 @@ func TestAnnotationsSaveWithOutDir(t *testing.T) {
 	wantImagePath := annotations.RelativeImagePath(annotationPath, resolvedImagePath)
 	if stored.Image != wantImagePath {
 		t.Fatalf("expected stored image path %q, got %q", wantImagePath, stored.Image)
+	}
+	if len(stored.Annotations) != 1 || stored.Annotations[0].ID != "n-1" {
+		t.Fatalf("unexpected stored annotations: %#v", stored.Annotations)
+	}
+
+	getResp, err := http.Get(ts.URL + "/api/annotations?path=sub/dir/photo.png")
+	if err != nil {
+		t.Fatalf("request nested /api/annotations: %v", err)
+	}
+	defer getResp.Body.Close()
+
+	var got struct {
+		Annotations []annotations.Annotation `json:"annotations"`
+	}
+	if err := json.NewDecoder(getResp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode nested annotations response: %v", err)
+	}
+	if !reflect.DeepEqual(got.Annotations, stored.Annotations) {
+		t.Fatalf("nested annotations mismatch\ngot:  %#v\nwant: %#v", got.Annotations, stored.Annotations)
 	}
 }
 

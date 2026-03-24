@@ -7,6 +7,7 @@ import { StaleWarning } from "./components/StaleWarning";
 import { useAutoSave } from "./hooks/useAutoSave";
 import { useUndoRedo } from "./hooks/useUndoRedo";
 import { nudge } from "./lib/coordinates";
+import { isEditableElement } from "./lib/isEditableElement";
 import { layoutCommentCards, type CardSize, type PositionedCard } from "./lib/commentLayout";
 import { getAnnotations, getMeta, getSession } from "./lib/api";
 import type { Annotation, Meta, SessionInfo } from "./types";
@@ -25,22 +26,6 @@ interface ExitingCard {
 
 interface DeleteOptions {
   animateExit?: boolean;
-}
-
-function isEditableElement(element: Element | null): boolean {
-  if (element instanceof HTMLTextAreaElement) {
-    return true;
-  }
-  if (element instanceof HTMLInputElement) {
-    return true;
-  }
-  if (element instanceof HTMLSelectElement) {
-    return true;
-  }
-  if (element instanceof HTMLElement && element.isContentEditable) {
-    return true;
-  }
-  return false;
 }
 
 function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {

@@ -18,6 +18,12 @@ export interface FileEntry {
   path: string;
 }
 
+export interface TreeNode {
+  name: string;
+  path?: string;
+  children?: TreeNode[];
+}
+
 export interface SessionInfo {
   mode: "file" | "directory";
   initialImage: string;

@@ -412,6 +412,166 @@ func TestAnnotateWithDirectoryNoImages(t *testing.T) {
 	}
 }
 
+func TestDiscoverDirectoryImagesRecursive(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	if err := writeCLIImage(filepath.Join(root, "root.png")); err != nil {
+		t.Fatalf("write root image: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "sub", "deep"), 0o755); err != nil {
+		t.Fatalf("create nested dirs: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(root, "sub", "nested.jpg")); err != nil {
+		t.Fatalf("write nested image: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(root, "sub", "deep", "deep.webp")); err != nil {
+		t.Fatalf("write deep image: %v", err)
+	}
+
+	got, err := discoverDirectoryImages(root, "")
+	if err != nil {
+		t.Fatalf("discover images: %v", err)
+	}
+
+	want := []string{"root.png", "sub/deep/deep.webp", "sub/nested.jpg"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("recursive discovery mismatch\ngot:  %#v\nwant: %#v", got, want)
+	}
+}
+
+func TestDiscoverDirectoryImagesSkipsHiddenSymlinkNodeModulesAndOutDir(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	outDir := filepath.Join(root, "annotations")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("create out dir: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(root, "visible.png")); err != nil {
+		t.Fatalf("write visible image: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".hidden"), 0o755); err != nil {
+		t.Fatalf("create hidden dir: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(root, ".hidden", "secret.png")); err != nil {
+		t.Fatalf("write hidden image: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "node_modules"), 0o755); err != nil {
+		t.Fatalf("create node_modules: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(root, "node_modules", "module.png")); err != nil {
+		t.Fatalf("write node_modules image: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(outDir, "out.png")); err != nil {
+		t.Fatalf("write out-dir image: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatalf("create sub dir: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(root, "sub", "keep.png")); err != nil {
+		t.Fatalf("write kept image: %v", err)
+	}
+
+	symlinkTarget := filepath.Join(root, "symlink-target.png")
+	if err := writeCLIImage(symlinkTarget); err != nil {
+		t.Fatalf("write symlink target image: %v", err)
+	}
+	if err := os.Symlink(symlinkTarget, filepath.Join(root, "symlink.png")); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+
+	got, err := discoverDirectoryImages(root, outDir)
+	if err != nil {
+		t.Fatalf("discover images: %v", err)
+	}
+
+	want := []string{"sub/keep.png", "symlink-target.png", "visible.png"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("skip rules mismatch\ngot:  %#v\nwant: %#v", got, want)
+	}
+}
+
+func TestDiscoverDirectoryImagesRespectsMaxDepth(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	withinDepthDir := root
+	for i := 0; i < 9; i++ {
+		withinDepthDir = filepath.Join(withinDepthDir, fmt.Sprintf("a%d", i))
+		if err := os.Mkdir(withinDepthDir, 0o755); err != nil {
+			t.Fatalf("create within-depth dir: %v", err)
+		}
+	}
+	if err := writeCLIImage(filepath.Join(withinDepthDir, "allowed.png")); err != nil {
+		t.Fatalf("write allowed image: %v", err)
+	}
+
+	beyondDepthDir := filepath.Join(withinDepthDir, "too-deep")
+	if err := os.Mkdir(beyondDepthDir, 0o755); err != nil {
+		t.Fatalf("create beyond-depth dir: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(beyondDepthDir, "blocked.png")); err != nil {
+		t.Fatalf("write blocked image: %v", err)
+	}
+
+	got, err := discoverDirectoryImages(root, "")
+	if err != nil {
+		t.Fatalf("discover images: %v", err)
+	}
+
+	want := []string{
+		"a0/a1/a2/a3/a4/a5/a6/a7/a8/allowed.png",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("max depth mismatch\ngot:  %#v\nwant: %#v", got, want)
+	}
+}
+
+func TestAnnotateWithDirectoryOnlyNestedImages(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+	})
+
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatalf("create nested dir: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(root, "sub", "nested.png")); err != nil {
+		t.Fatalf("write nested image: %v", err)
+	}
+
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
+	var gotOptions server.SessionOptions
+	startServer = func(_ net.Listener, options server.SessionOptions) error {
+		gotOptions = options
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, _, err := executeCommand(cmd, "annotate", root)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if gotOptions.Mode != "directory" {
+		t.Fatalf("expected directory mode, got %q", gotOptions.Mode)
+	}
+	if !reflect.DeepEqual(gotOptions.Images, []string{"sub/nested.png"}) {
+		t.Fatalf("expected nested image listing, got %#v", gotOptions.Images)
+	}
+	assertSamePath(t, filepath.Join(root, "sub", "nested.png"), gotOptions.Target)
+}
+
 func TestAnnotateOutDirFlag(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener

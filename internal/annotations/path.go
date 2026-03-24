@@ -14,7 +14,11 @@ func OutputAnnotationPath(imagePath string, outDir string) string {
 		return AnnotationPath(imagePath)
 	}
 
-	return filepath.Join(outDir, filepath.Base(imagePath)+".pici.json")
+	normalized := filepath.Clean(filepath.FromSlash(imagePath))
+	if filepath.IsAbs(normalized) {
+		normalized = filepath.Base(normalized)
+	}
+	return filepath.Join(outDir, normalized+".pici.json")
 }
 
 func IsSupportedImageExtension(path string) bool {

@@ -129,7 +129,7 @@ func Handler(options SessionOptions) (http.Handler, error) {
 			return
 		}
 
-		annotationPath := annotations.OutputAnnotationPath(imagePath, session.options.OutDir)
+		annotationPath := annotationPathForImage(imagePath, relativePath, session.options.OutDir)
 		loaded, err := annotations.Load(annotationPath)
 		if err != nil {
 			writeServerError(w, fmt.Errorf("load annotations: %w", err))
@@ -151,14 +151,14 @@ func Handler(options SessionOptions) (http.Handler, error) {
 			return
 		}
 
-		imagePath, _, err := session.resolveImagePath(r.URL.Query().Get("path"))
+		imagePath, relativePath, err := session.resolveImagePath(r.URL.Query().Get("path"))
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{
 				"error": err.Error(),
 			})
 			return
 		}
-		annotationPath := annotations.OutputAnnotationPath(imagePath, session.options.OutDir)
+		annotationPath := annotationPathForImage(imagePath, relativePath, session.options.OutDir)
 
 		switch r.Method {
 		case http.MethodGet:
@@ -332,6 +332,13 @@ func (session *handlerSession) resolveImagePath(rawPath string) (string, string,
 	}
 
 	return resolvedRealPath, filepath.ToSlash(normalized), nil
+}
+
+func annotationPathForImage(imagePath string, relativePath string, outDir string) string {
+	if outDir == "" {
+		return annotations.AnnotationPath(imagePath)
+	}
+	return annotations.OutputAnnotationPath(relativePath, outDir)
 }
 
 func hasDotDotSegment(path string) bool {

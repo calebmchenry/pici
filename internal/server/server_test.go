@@ -521,6 +521,7 @@ func TestPathAwareAnnotationsPut(t *testing.T) {
 		t.Fatalf("create put request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-PICI-Request", "true")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -547,6 +548,130 @@ func TestPathAwareAnnotationsPut(t *testing.T) {
 	}
 }
 
+func TestPutAnnotationsCSRFHeader(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 20, 8); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	payload := `{"annotations":[{"id":"a1","x":1,"y":2,"comment":"ok"}]}`
+	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations", strings.NewReader(payload))
+	if err != nil {
+		t.Fatalf("create put request without header: %v", err)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("send put request without header: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected status 403 without CSRF header, got %d", resp.StatusCode)
+	}
+
+	reqWithHeader, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations", strings.NewReader(payload))
+	if err != nil {
+		t.Fatalf("create put request with header: %v", err)
+	}
+	reqWithHeader.Header.Set("X-PICI-Request", "true")
+
+	respWithHeader, err := http.DefaultClient.Do(reqWithHeader)
+	if err != nil {
+		t.Fatalf("send put request with header: %v", err)
+	}
+	defer respWithHeader.Body.Close()
+
+	if respWithHeader.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200 with CSRF header, got %d", respWithHeader.StatusCode)
+	}
+}
+
+func TestPutAnnotationsValidation(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 20, 8); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	payload := `{"annotations":[{"id":"a1","x":20,"y":2,"comment":"x out of bounds"}]}`
+	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations", strings.NewReader(payload))
+	if err != nil {
+		t.Fatalf("create put request: %v", err)
+	}
+	req.Header.Set("X-PICI-Request", "true")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("send put request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", resp.StatusCode)
+	}
+
+	var body struct {
+		Errors []annotations.ValidationError `json:"errors"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode validation response: %v", err)
+	}
+	if !hasValidationIssue(body.Errors, "annotations[0].x", "must be less than width 20") {
+		t.Fatalf("expected out-of-bounds validation error, got %#v", body.Errors)
+	}
+}
+
+func TestPutAnnotationsSuccessWithHeader(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 20, 8); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	payload := `{"annotations":[{"id":"a1","x":1,"y":2,"comment":"ok"}]}`
+	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations", strings.NewReader(payload))
+	if err != nil {
+		t.Fatalf("create put request: %v", err)
+	}
+	req.Header.Set("X-PICI-Request", "true")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("send put request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+}
+
 func TestAnnotationsPutBodyTooLarge(t *testing.T) {
 	t.Parallel()
 
@@ -570,6 +695,7 @@ func TestAnnotationsPutBodyTooLarge(t *testing.T) {
 		t.Fatalf("create put request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-PICI-Request", "true")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -604,6 +730,7 @@ func TestAnnotationsPutNormalSize(t *testing.T) {
 		t.Fatalf("create put request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-PICI-Request", "true")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -650,6 +777,7 @@ func TestAnnotationsSaveWithOutDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create put request: %v", err)
 	}
+	req.Header.Set("X-PICI-Request", "true")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("send put request: %v", err)
@@ -841,6 +969,7 @@ func TestSingleFileBackwardCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create put request: %v", err)
 	}
+	req.Header.Set("X-PICI-Request", "true")
 	putResp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("send put request: %v", err)
@@ -975,6 +1104,19 @@ func newTestServer(t *testing.T, options SessionOptions) *httptest.Server {
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	return ts
+}
+
+func hasValidationIssue(issues []annotations.ValidationError, field string, messageContains string) bool {
+	for _, issue := range issues {
+		if issue.Field != field {
+			continue
+		}
+		if strings.Contains(issue.Message, messageContains) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func writePNG(path string, width int, height int) error {

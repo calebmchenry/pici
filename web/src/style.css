@@ -199,9 +199,17 @@ body {
 
 .save-indicator {
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
   font-size: 0.94rem;
   font-weight: 600;
   color: var(--text-muted);
+}
+
+.save-indicator-label {
+  white-space: nowrap;
 }
 
 .save-saving {
@@ -214,6 +222,28 @@ body {
 
 .save-error {
   color: var(--danger);
+}
+
+.save-indicator-detail {
+  color: #ffd0d0;
+  font-weight: 500;
+  font-size: 0.84rem;
+}
+
+.save-indicator-retry {
+  border: 1px solid rgba(255, 140, 140, 0.55);
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  background: rgba(98, 35, 35, 0.35);
+  color: #ffdada;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.save-indicator-retry:hover {
+  background: rgba(123, 45, 45, 0.42);
 }
 
 .stale-warning {

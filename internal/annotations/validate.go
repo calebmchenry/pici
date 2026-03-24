@@ -100,6 +100,24 @@ func Validate(path string) ValidationResult {
 		return result
 	}
 
+	imagePath := ResolveImagePath(path, file.Image)
+	return ValidateFile(file, imagePath)
+}
+
+func ValidateFile(file *File, imagePath string) ValidationResult {
+	result := ValidationResult{
+		Errors:   []ValidationError{},
+		Warnings: []ValidationError{},
+	}
+
+	if file == nil {
+		result.Errors = append(result.Errors, ValidationError{
+			Field:   "$",
+			Message: "annotation file is nil",
+		})
+		return result
+	}
+
 	seenIDs := make(map[string]int, len(file.Annotations))
 	for i, annotation := range file.Annotations {
 		if firstSeenIndex, ok := seenIDs[annotation.ID]; ok {
@@ -130,8 +148,6 @@ func Validate(path string) ValidationResult {
 	if len(result.Errors) > 0 {
 		return result
 	}
-
-	imagePath := ResolveImagePath(path, file.Image)
 	actualWidth, actualHeight, err := ImageDimensions(imagePath)
 	if err != nil {
 		result.Errors = append(result.Errors, ValidationError{

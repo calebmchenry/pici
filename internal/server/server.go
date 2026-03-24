@@ -219,6 +219,15 @@ func Handler(options SessionOptions) (http.Handler, error) {
 				"annotations": loaded.Annotations,
 			})
 		case http.MethodPut:
+			// Custom header blocks cross-site requests: browsers require CORS preflight
+			// for non-simple headers, and this server never enables CORS.
+			if r.Header.Get("X-PICI-Request") != "true" {
+				writeJSON(w, http.StatusForbidden, map[string]string{
+					"error": "missing required X-PICI-Request header",
+				})
+				return
+			}
+
 			r.Body = http.MaxBytesReader(w, r.Body, maxAnnotationsBodySize)
 
 			var payload struct {
@@ -243,6 +252,14 @@ func Handler(options SessionOptions) (http.Handler, error) {
 				Height:      height,
 				Annotations: payload.Annotations,
 			}
+			validation := annotations.ValidateFile(file, imagePath)
+			if len(validation.Errors) > 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"errors": validation.Errors,
+				})
+				return
+			}
+
 			if err := annotations.Save(annotationPath, file); err != nil {
 				writeServerError(w, fmt.Errorf("save annotations: %w", err))
 				return

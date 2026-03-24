@@ -94,6 +94,8 @@ export function App() {
   const commentHistoryTimerRef = useRef<number | null>(null);
   const pushHistoryRef = useRef<(next: Annotation[]) => void>(() => {});
   const resetHistoryRef = useRef<(next: Annotation[]) => void>(() => {});
+  const selectedImagePathRef = useRef<string | null>(null);
+  const imageSelectChainRef = useRef<Promise<void>>(Promise.resolve());
 
   const setAnnotationsState = useCallback((next: Annotation[]) => {
     annotationsRef.current = next;
@@ -284,20 +286,6 @@ export function App() {
     queueLayoutTick();
   }, [effectiveStackedLayout, queueLayoutTick]);
 
-  const handleImageSelect = useCallback(
-    (path: string) => {
-      if (path === selectedImagePath) {
-        return;
-      }
-
-      zoomActionsRef.current?.resetZoom();
-      resetPerImageState();
-      setSelectedImagePath(path);
-      void loadImageData(path);
-    },
-    [loadImageData, resetPerImageState, selectedImagePath]
-  );
-
   const handleZoomActionsChange = useCallback((actions: ImageCanvasZoomActions | null) => {
     zoomActionsRef.current = actions;
   }, []);
@@ -330,11 +318,57 @@ export function App() {
     resetHistoryRef.current = resetHistory;
   }, [pushHistory, resetHistory]);
 
-  const saveStatus = useAutoSave(annotations, {
+  const autoSave = useAutoSave(annotations, {
     enabled: canEdit,
     path: selectedImagePath,
     resetKey: selectedImagePath
   });
+
+  useEffect(() => {
+    selectedImagePathRef.current = selectedImagePath;
+  }, [selectedImagePath]);
+
+  const selectImageWithFlush = useCallback(
+    (path: string) => {
+      const run = async () => {
+        if (path === selectedImagePathRef.current) {
+          return;
+        }
+
+        if (autoSave.isDirty || autoSave.isSaving) {
+          const flushed = await autoSave.flush();
+          if (!flushed) {
+            return;
+          }
+        }
+
+        zoomActionsRef.current?.resetZoom();
+        resetPerImageState();
+        setSelectedImagePath(path);
+        selectedImagePathRef.current = path;
+        await loadImageData(path);
+      };
+
+      imageSelectChainRef.current = imageSelectChainRef.current.then(run, run);
+      return imageSelectChainRef.current;
+    },
+    [autoSave, loadImageData, resetPerImageState]
+  );
+
+  useEffect(() => {
+    if (!autoSave.isDirty && !autoSave.isSaving) {
+      return;
+    }
+
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [autoSave.isDirty, autoSave.isSaving]);
 
   const showStaleWarning = useMemo(() => {
     if (!meta || staleDismissed) {
@@ -646,7 +680,7 @@ export function App() {
         }
 
         event.preventDefault();
-        handleImageSelect(files[nextIndex].path);
+        void selectImageWithFlush(files[nextIndex].path);
         return;
       }
 
@@ -696,7 +730,7 @@ export function App() {
     canEdit,
     clearPendingCommentHistoryPush,
     handleDelete,
-    handleImageSelect,
+    selectImageWithFlush,
     meta,
     pendingPlacementId,
     queueLayoutTick,
@@ -791,7 +825,13 @@ export function App() {
               </svg>
             )}
           </button>
-          <SaveIndicator status={saveStatus} />
+          <SaveIndicator
+            status={autoSave.status}
+            errorMessage={autoSave.errorMessage}
+            onRetry={() => {
+              void autoSave.retry();
+            }}
+          />
         </div>
       </header>
 
@@ -861,7 +901,13 @@ export function App() {
   if (session?.mode === "directory") {
     return (
       <div className="app-layout">
-        <DirectorySidebar files={session.files ?? []} currentPath={selectedImagePath} onSelect={handleImageSelect} />
+        <DirectorySidebar
+          files={session.files ?? []}
+          currentPath={selectedImagePath}
+          onSelect={(path) => {
+            void selectImageWithFlush(path);
+          }}
+        />
         <main className="app-shell">{shell}</main>
       </div>
     );

@@ -614,6 +614,113 @@ func TestValidateDimensionMismatchReturnsWarning(t *testing.T) {
 	}
 }
 
+func TestValidateFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 16, 12); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	tests := []struct {
+		name         string
+		file         *File
+		wantErrors   []ValidationError
+		wantWarnings []ValidationError
+	}{
+		{
+			name: "allows empty annotations",
+			file: &File{
+				Image:       "photo.png",
+				Width:       16,
+				Height:      12,
+				Annotations: []Annotation{},
+			},
+		},
+		{
+			name: "rejects duplicate ids",
+			file: &File{
+				Image:  "photo.png",
+				Width:  16,
+				Height: 12,
+				Annotations: []Annotation{
+					{ID: "dup01", X: 1, Y: 1, Comment: "first"},
+					{ID: "dup01", X: 2, Y: 2, Comment: "second"},
+				},
+			},
+			wantErrors: []ValidationError{
+				{Field: "annotations[1].id", Message: `duplicate annotation ID "dup01"`},
+			},
+		},
+		{
+			name: "rejects negative coordinates",
+			file: &File{
+				Image:  "photo.png",
+				Width:  16,
+				Height: 12,
+				Annotations: []Annotation{
+					{ID: "a1", X: -1, Y: -2, Comment: "negative"},
+				},
+			},
+			wantErrors: []ValidationError{
+				{Field: "annotations[0].x", Message: "must not be negative"},
+				{Field: "annotations[0].y", Message: "must not be negative"},
+			},
+		},
+		{
+			name: "rejects out of bounds coordinates",
+			file: &File{
+				Image:  "photo.png",
+				Width:  16,
+				Height: 12,
+				Annotations: []Annotation{
+					{ID: "a1", X: 16, Y: 12, Comment: "boundary"},
+				},
+			},
+			wantErrors: []ValidationError{
+				{Field: "annotations[0].x", Message: "must be less than width 16"},
+				{Field: "annotations[0].y", Message: "must be less than height 12"},
+			},
+		},
+		{
+			name: "rejects zero and negative dimensions",
+			file: &File{
+				Image:  "photo.png",
+				Width:  0,
+				Height: -1,
+				Annotations: []Annotation{
+					{ID: "a1", X: 2, Y: 3, Comment: "invalid dimensions"},
+				},
+			},
+			wantErrors: []ValidationError{
+				{Field: "width", Message: "width must be positive"},
+				{Field: "height", Message: "height must be positive"},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			result := ValidateFile(tc.file, imagePath)
+			if len(result.Errors) != len(tc.wantErrors) {
+				t.Fatalf("expected %d errors, got %#v", len(tc.wantErrors), result.Errors)
+			}
+			for _, want := range tc.wantErrors {
+				if !hasIssue(result.Errors, want.Field, want.Message) {
+					t.Fatalf("expected error %q containing %q, got %#v", want.Field, want.Message, result.Errors)
+				}
+			}
+			if len(result.Warnings) != len(tc.wantWarnings) {
+				t.Fatalf("expected %d warnings, got %#v", len(tc.wantWarnings), result.Warnings)
+			}
+		})
+	}
+}
+
 func TestEmbeddedSchemaIsParseable(t *testing.T) {
 	t.Parallel()
 

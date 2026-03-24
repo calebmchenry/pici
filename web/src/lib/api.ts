@@ -53,7 +53,8 @@ export async function putAnnotations(annotations: Annotation[], path?: string): 
   const response = await fetch(withPath("/api/annotations", path), {
     method: "PUT",
     headers: {
-      "Content-Type": "application/json"
+      "Content-Type": "application/json",
+      "X-PICI-Request": "true"
     },
     body: JSON.stringify({ annotations })
   });

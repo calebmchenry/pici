@@ -30,6 +30,7 @@ interface RenderOptions {
   session?: SessionInfo;
   annotationsByPath?: Record<string, Annotation[]>;
   metaByPath?: Record<string, Meta>;
+  onPut?: (request: { path: string; annotations: Annotation[]; headers: Headers }) => Response | Promise<Response>;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -82,6 +83,13 @@ function setupFetch(options: RenderOptions = {}) {
 
     if (url === "/api/annotations" && method === "PUT") {
       const payload = JSON.parse(String(init?.body ?? "{}")) as { annotations: Annotation[] };
+      const headers = new Headers(init?.headers);
+      if (options.onPut) {
+        return options.onPut({ path: selectedPath, annotations: payload.annotations, headers });
+      }
+      if (headers.get("X-PICI-Request") !== "true") {
+        return jsonResponse({ error: "missing required X-PICI-Request header" }, 403);
+      }
       annotationsByPath[selectedPath] = payload.annotations;
       return new Response(null, { status: 204 });
     }
@@ -266,6 +274,16 @@ function selectedImagePathFromCanvas(): string | null {
   const image = screen.getByAltText("Target annotation") as HTMLImageElement;
   const rawSrc = image.getAttribute("src") ?? "";
   return new URL(rawSrc, "http://localhost").searchParams.get("path");
+}
+
+function requestURL(input: RequestInfo | URL): URL {
+  if (typeof input === "string") {
+    return new URL(input, "http://localhost");
+  }
+  if (input instanceof URL) {
+    return input;
+  }
+  return new URL(input.url, "http://localhost");
 }
 
 describe("App interactions", () => {
@@ -1275,6 +1293,39 @@ describe("App interactions", () => {
     });
   });
 
+  it("uses flush-before-switch for ] navigation when dirty", async () => {
+    const { fetchMock } = await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      }
+    });
+
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Alpha updated" } });
+    fireEvent.keyDown(document, { key: "]" });
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("bravo.png");
+    });
+
+    const putCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(putCalls).toHaveLength(1);
+    expect(requestURL(putCalls[0][0]).searchParams.get("path")).toBe("alpha.png");
+  });
+
   it("switches to the previous directory image with [", async () => {
     await renderApp({
       session: {
@@ -1377,7 +1428,7 @@ describe("App interactions", () => {
     });
   });
 
-  it("switching images cancels pending autosave and avoids stale PUTs", async () => {
+  it("flushes pending autosave before switching images", async () => {
     const { fetchMock } = await renderApp({
       session: {
         mode: "directory",
@@ -1397,13 +1448,175 @@ describe("App interactions", () => {
       }
     });
 
-    vi.useFakeTimers();
     const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: "Alpha note updated" } });
     fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
-    await vi.advanceTimersByTimeAsync(900);
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("bravo.png");
+    });
 
     const putCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
-    expect(putCalls.length).toBe(0);
+    expect(putCalls.length).toBe(1);
+
+    const putURL = requestURL(putCalls[0][0]);
+    expect(putURL.pathname).toBe("/api/annotations");
+    expect(putURL.searchParams.get("path")).toBe("alpha.png");
+  });
+
+  it("failed flush blocks navigation and shows retry UI", async () => {
+    let putCount = 0;
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      },
+      onPut: ({ headers }) => {
+        putCount += 1;
+        if (headers.get("X-PICI-Request") !== "true") {
+          return jsonResponse({ error: "missing required X-PICI-Request header" }, 403);
+        }
+        return jsonResponse({ error: "save failed once" }, 500);
+      }
+    });
+
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Alpha note updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("alpha.png");
+      expect(screen.getByText("save failed once")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    });
+    expect(putCount).toBe(1);
+  });
+
+  it("retry clears save error and then allows switching images", async () => {
+    let putCount = 0;
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      },
+      onPut: ({ annotations, path, headers }) => {
+        putCount += 1;
+        if (headers.get("X-PICI-Request") !== "true") {
+          return jsonResponse({ error: "missing required X-PICI-Request header" }, 403);
+        }
+        if (putCount === 1) {
+          return jsonResponse({ error: "save failed once" }, 500);
+        }
+        return jsonResponse({ annotations, path }, 200);
+      }
+    });
+
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Alpha note updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+
+    await screen.findByRole("button", { name: "Retry" });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("bravo.png");
+    });
+    expect(putCount).toBe(2);
+  });
+
+  it("registers beforeunload while autosave is dirty and removes it once saved", async () => {
+    vi.useFakeTimers();
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }]
+    });
+
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Alpha note updated" } });
+
+    await waitFor(() => {
+      expect(
+        addSpy.mock.calls.some((call) => call[0] === "beforeunload")
+      ).toBe(true);
+    });
+
+    await vi.advanceTimersByTimeAsync(900);
+    await waitFor(() => {
+      expect(
+        removeSpy.mock.calls.some((call) => call[0] === "beforeunload")
+      ).toBe(true);
+    });
+  });
+
+  it("rapid A→B→C transitions flush each previous dirty image", async () => {
+    const { fetchMock } = await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" },
+          { name: "charlie.png", path: "charlie.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" },
+        "charlie.png": { ...DEFAULT_META, image: "charlie.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": [{ id: "b-1", x: 25, y: 25, comment: "Bravo note" }],
+        "charlie.png": []
+      }
+    });
+
+    const alphaTextarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(alphaTextarea, { target: { value: "Alpha updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+    await screen.findByDisplayValue("Bravo note");
+
+    const bravoTextarea = screen.getByDisplayValue("Bravo note") as HTMLTextAreaElement;
+    fireEvent.input(bravoTextarea, { target: { value: "Bravo updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "charlie.png" }));
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("charlie.png");
+    });
+
+    const putPaths = fetchMock.mock.calls
+      .filter(([, init]) => init?.method === "PUT")
+      .map((call) => requestURL(call[0]).searchParams.get("path"));
+    expect(putPaths).toEqual(["alpha.png", "bravo.png"]);
   });
 });

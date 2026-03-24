@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -253,8 +254,10 @@ func TestCatCommandMissingFile(t *testing.T) {
 
 func TestAnnotateNoArgs(t *testing.T) {
 	originalStartServer := startServer
+	originalCreateListener := createListener
 	t.Cleanup(func() {
 		startServer = originalStartServer
+		createListener = originalCreateListener
 	})
 
 	dir := t.TempDir()
@@ -269,10 +272,22 @@ func TestAnnotateNoArgs(t *testing.T) {
 		t.Fatalf("resolve abs dir: %v", err)
 	}
 
-	var gotPort int
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	var gotListenNetwork string
+	var gotListenAddress string
+	createListener = func(network string, address string) (net.Listener, error) {
+		gotListenNetwork = network
+		gotListenAddress = address
+		return listener, nil
+	}
+
 	var gotOptions server.SessionOptions
-	startServer = func(port int, options server.SessionOptions) error {
-		gotPort = port
+	startServer = func(gotListener net.Listener, options server.SessionOptions) error {
+		if gotListener != listener {
+			t.Fatal("expected annotate command to pass the created listener to startServer")
+		}
 		gotOptions = options
 		return nil
 	}
@@ -285,8 +300,14 @@ func TestAnnotateNoArgs(t *testing.T) {
 		t.Fatalf("expected no error, got %v", err)
 	}
 
-	if gotPort != 8080 {
-		t.Fatalf("expected default port 8080, got %d", gotPort)
+	if gotListenNetwork != "tcp" {
+		t.Fatalf("expected listen network tcp, got %q", gotListenNetwork)
+	}
+	if gotListenAddress != "localhost:8080" {
+		t.Fatalf("expected listen address localhost:8080, got %q", gotListenAddress)
+	}
+	if !listener.closed {
+		t.Fatal("expected listener to be closed after command returns")
 	}
 	if gotOptions.Mode != "directory" {
 		t.Fatalf("expected directory mode, got %q", gotOptions.Mode)
@@ -306,8 +327,10 @@ func TestAnnotateNoArgs(t *testing.T) {
 
 func TestAnnotateWithDirectory(t *testing.T) {
 	originalStartServer := startServer
+	originalCreateListener := createListener
 	t.Cleanup(func() {
 		startServer = originalStartServer
+		createListener = originalCreateListener
 	})
 
 	root := t.TempDir()
@@ -323,8 +346,17 @@ func TestAnnotateWithDirectory(t *testing.T) {
 		t.Fatalf("resolve abs target dir: %v", err)
 	}
 
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	var gotListenAddress string
+	createListener = func(_ string, address string) (net.Listener, error) {
+		gotListenAddress = address
+		return listener, nil
+	}
+
 	var gotOptions server.SessionOptions
-	startServer = func(_ int, options server.SessionOptions) error {
+	startServer = func(_ net.Listener, options server.SessionOptions) error {
 		gotOptions = options
 		return nil
 	}
@@ -333,6 +365,9 @@ func TestAnnotateWithDirectory(t *testing.T) {
 	_, _, err = executeCommand(cmd, "annotate", targetDir)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
+	}
+	if gotListenAddress != "localhost:8080" {
+		t.Fatalf("expected listen address localhost:8080, got %q", gotListenAddress)
 	}
 
 	if gotOptions.Mode != "directory" {
@@ -347,13 +382,19 @@ func TestAnnotateWithDirectory(t *testing.T) {
 
 func TestAnnotateWithDirectoryNoImages(t *testing.T) {
 	originalStartServer := startServer
+	originalCreateListener := createListener
 	t.Cleanup(func() {
 		startServer = originalStartServer
+		createListener = originalCreateListener
 	})
 
-	startServer = func(_ int, _ server.SessionOptions) error {
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
 		t.Fatal("startServer should not be called when no images are found")
 		return nil
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		t.Fatal("createListener should not be called when no images are found")
+		return nil, nil
 	}
 
 	dir := filepath.Join(t.TempDir(), "empty")
@@ -373,8 +414,10 @@ func TestAnnotateWithDirectoryNoImages(t *testing.T) {
 
 func TestAnnotateOutDirFlag(t *testing.T) {
 	originalStartServer := startServer
+	originalCreateListener := createListener
 	t.Cleanup(func() {
 		startServer = originalStartServer
+		createListener = originalCreateListener
 	})
 
 	dir := t.TempDir()
@@ -391,8 +434,15 @@ func TestAnnotateOutDirFlag(t *testing.T) {
 		t.Fatalf("resolve abs out dir: %v", err)
 	}
 
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
 	var gotOptions server.SessionOptions
-	startServer = func(_ int, options server.SessionOptions) error {
+	startServer = func(_ net.Listener, options server.SessionOptions) error {
 		gotOptions = options
 		return nil
 	}
@@ -407,13 +457,19 @@ func TestAnnotateOutDirFlag(t *testing.T) {
 
 func TestAnnotateOutDirMustExist(t *testing.T) {
 	originalStartServer := startServer
+	originalCreateListener := createListener
 	t.Cleanup(func() {
 		startServer = originalStartServer
+		createListener = originalCreateListener
 	})
 
-	startServer = func(_ int, _ server.SessionOptions) error {
+	startServer = func(_ net.Listener, _ server.SessionOptions) error {
 		t.Fatal("startServer should not be called for invalid --out")
 		return nil
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		t.Fatal("createListener should not be called for invalid --out")
+		return nil, nil
 	}
 
 	dir := t.TempDir()
@@ -434,8 +490,10 @@ func TestAnnotateOutDirMustExist(t *testing.T) {
 
 func TestAnnotateFileStillWorks(t *testing.T) {
 	originalStartServer := startServer
+	originalCreateListener := createListener
 	t.Cleanup(func() {
 		startServer = originalStartServer
+		createListener = originalCreateListener
 	})
 
 	dir := t.TempDir()
@@ -452,8 +510,15 @@ func TestAnnotateFileStillWorks(t *testing.T) {
 		t.Fatalf("resolve abs dir: %v", err)
 	}
 
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
 	var gotOptions server.SessionOptions
-	startServer = func(_ int, options server.SessionOptions) error {
+	startServer = func(_ net.Listener, options server.SessionOptions) error {
 		gotOptions = options
 		return nil
 	}
@@ -472,6 +537,72 @@ func TestAnnotateFileStillWorks(t *testing.T) {
 	if len(gotOptions.Images) != 0 {
 		t.Fatalf("expected no image listing in file mode, got %#v", gotOptions.Images)
 	}
+}
+
+func TestAnnotateAcceptsPortZero(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+	})
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 43123},
+	}
+	var gotListenAddress string
+	createListener = func(_ string, address string) (net.Listener, error) {
+		gotListenAddress = address
+		return listener, nil
+	}
+
+	var gotListener net.Listener
+	startServer = func(providedListener net.Listener, _ server.SessionOptions) error {
+		gotListener = providedListener
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "annotate", "--port", "0", target)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if gotListenAddress != "localhost:0" {
+		t.Fatalf("expected listen address localhost:0, got %q", gotListenAddress)
+	}
+	if gotListener != listener {
+		t.Fatal("expected startServer to receive the listener created by createListener")
+	}
+	if !strings.Contains(stdout, "http://localhost:43123") {
+		t.Fatalf("expected resolved random port in output, got %q", stdout)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+type testListener struct {
+	addr   net.Addr
+	closed bool
+}
+
+func (listener *testListener) Accept() (net.Conn, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (listener *testListener) Close() error {
+	listener.closed = true
+	return nil
+}
+
+func (listener *testListener) Addr() net.Addr {
+	return listener.addr
 }
 
 func withWorkingDirectory(dir string, fn func() (string, string, error)) (string, string, error) {

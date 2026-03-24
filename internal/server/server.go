@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,8 +29,8 @@ type handlerSession struct {
 	initialImagePath string
 }
 
-var listenAndServe = func(server *http.Server) error {
-	return server.ListenAndServe()
+var serve = func(server *http.Server, listener net.Listener) error {
+	return server.Serve(listener)
 }
 
 func Handler(options SessionOptions) (http.Handler, error) {
@@ -210,9 +211,9 @@ func Handler(options SessionOptions) (http.Handler, error) {
 	return mux, nil
 }
 
-func Start(port int, options SessionOptions) error {
-	if port < 1 || port > 65535 {
-		return fmt.Errorf("invalid port %d", port)
+func Start(listener net.Listener, options SessionOptions) error {
+	if listener == nil {
+		return errors.New("listener is required")
 	}
 
 	h, err := Handler(options)
@@ -220,13 +221,11 @@ func Start(port int, options SessionOptions) error {
 		return err
 	}
 
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	server := &http.Server{
-		Addr:    addr,
 		Handler: h,
 	}
 
-	return listenAndServe(server)
+	return serve(server, listener)
 }
 
 func newHandlerSession(options SessionOptions) (*handlerSession, error) {

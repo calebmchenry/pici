@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -551,10 +552,10 @@ func TestHandlerStillServesStaticAssets(t *testing.T) {
 	}
 }
 
-func TestStartBindsToLocalhostOnly(t *testing.T) {
-	origListenAndServe := listenAndServe
+func TestStartUsesProvidedListener(t *testing.T) {
+	origServe := serve
 	t.Cleanup(func() {
-		listenAndServe = origListenAndServe
+		serve = origServe
 	})
 
 	dir := t.TempDir()
@@ -563,13 +564,19 @@ func TestStartBindsToLocalhostOnly(t *testing.T) {
 		t.Fatalf("write image: %v", err)
 	}
 
-	var gotAddr string
-	listenAndServe = func(server *http.Server) error {
-		gotAddr = server.Addr
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("create listener: %v", err)
+	}
+	defer listener.Close()
+
+	var gotListener net.Listener
+	serve = func(_ *http.Server, providedListener net.Listener) error {
+		gotListener = providedListener
 		return errors.New("stop")
 	}
 
-	err := Start(8087, SessionOptions{
+	err = Start(listener, SessionOptions{
 		Mode:    "file",
 		RootDir: dir,
 		Target:  imagePath,
@@ -577,8 +584,50 @@ func TestStartBindsToLocalhostOnly(t *testing.T) {
 	if err == nil || err.Error() != "stop" {
 		t.Fatalf("expected stop error, got %v", err)
 	}
-	if gotAddr != "127.0.0.1:8087" {
-		t.Fatalf("expected localhost bind, got %q", gotAddr)
+	if gotListener != listener {
+		t.Fatal("expected Start to use the provided listener")
+	}
+}
+
+func TestStartAcceptsPortZeroListener(t *testing.T) {
+	origServe := serve
+	t.Cleanup(func() {
+		serve = origServe
+	})
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "scene.png")
+	if err := writePNG(imagePath, 10, 10); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("create listener: %v", err)
+	}
+	defer listener.Close()
+
+	resolvedPort := listener.Addr().(*net.TCPAddr).Port
+	if resolvedPort == 0 {
+		t.Fatal("expected resolved listener port to be non-zero")
+	}
+
+	var gotPort int
+	serve = func(_ *http.Server, providedListener net.Listener) error {
+		gotPort = providedListener.Addr().(*net.TCPAddr).Port
+		return errors.New("stop")
+	}
+
+	err = Start(listener, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+	if err == nil || err.Error() != "stop" {
+		t.Fatalf("expected stop error, got %v", err)
+	}
+	if gotPort != resolvedPort {
+		t.Fatalf("expected resolved port %d, got %d", resolvedPort, gotPort)
 	}
 }
 

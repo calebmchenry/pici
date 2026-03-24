@@ -25,6 +25,7 @@ dev:
 
 test: prepare-schema
 	go test ./...
+	npm run --prefix web test
 
 lint:
 	go vet ./...

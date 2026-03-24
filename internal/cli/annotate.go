@@ -3,9 +3,11 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 
 	"github.com/calebmchenry/pici/internal/annotations"
 	"github.com/calebmchenry/pici/internal/server"
@@ -13,6 +15,7 @@ import (
 )
 
 var startServer = server.Start
+var createListener = net.Listen
 
 func newAnnotateCommand() *cobra.Command {
 	var port int
@@ -38,10 +41,26 @@ func newAnnotateCommand() *cobra.Command {
 				return err
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "Serving annotate UI for %s at http://localhost:%d\n", options.Target, port)
+			listener, err := createListener("tcp", fmt.Sprintf("localhost:%d", port))
+			if err != nil {
+				return fmt.Errorf("failed to bind annotate server on localhost:%d: %w", port, err)
+			}
+			defer listener.Close()
 
-			if err := startServer(port, options); err != nil {
-				return fmt.Errorf("failed to start annotate server on localhost:%d: %w", port, err)
+			resolvedPort, err := listenerPort(listener)
+			if err != nil {
+				return err
+			}
+
+			fmt.Fprintf(
+				cmd.OutOrStdout(),
+				"Serving annotate UI for %s at http://localhost:%d\n",
+				options.Target,
+				resolvedPort,
+			)
+
+			if err := startServer(listener, options); err != nil {
+				return fmt.Errorf("failed to start annotate server on %s: %w", listener.Addr().String(), err)
 			}
 
 			return nil
@@ -52,6 +71,28 @@ func newAnnotateCommand() *cobra.Command {
 	cmd.Flags().StringVar(&outDir, "out", "", "Directory where .pici.json files are saved")
 
 	return cmd
+}
+
+func listenerPort(listener net.Listener) (int, error) {
+	if listener == nil {
+		return 0, errors.New("listener is required")
+	}
+
+	if tcpAddr, ok := listener.Addr().(*net.TCPAddr); ok {
+		return tcpAddr.Port, nil
+	}
+
+	_, rawPort, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		return 0, fmt.Errorf("resolve listener port: %w", err)
+	}
+
+	port, err := strconv.Atoi(rawPort)
+	if err != nil {
+		return 0, fmt.Errorf("resolve listener port: %w", err)
+	}
+
+	return port, nil
 }
 
 func resolveSessionOptions(target string, outDir string) (server.SessionOptions, error) {

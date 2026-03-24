@@ -490,6 +490,52 @@ describe("App interactions", () => {
     expect(payload.annotations[0]).toMatchObject({ id: "a-1", x: 11, y: 10 });
   });
 
+  it("supports Ctrl+Z/Ctrl+Shift+Z undo and redo for add actions", async () => {
+    await renderApp({ annotations: [] });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+
+    fireEvent.click(image, { clientX: 45, clientY: 45 });
+    await screen.findByLabelText("Annotation 1");
+
+    fireEvent.keyDown(document, { key: "z", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Annotation 1")).toBeNull();
+      expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+    });
+
+    fireEvent.keyDown(document, { key: "Z", ctrlKey: true, shiftKey: true });
+    await waitFor(() => {
+      expect(screen.getByLabelText("Annotation 1")).toBeTruthy();
+      expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    });
+  });
+
+  it("does not undo comment changes until the history debounce elapses", async () => {
+    vi.useFakeTimers();
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Initial note" }]
+    });
+
+    const textarea = (await screen.findByDisplayValue("Initial note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Updated note" } });
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("Updated note")).toBeTruthy();
+    });
+
+    fireEvent.keyDown(document, { key: "z", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("Updated note")).toBeTruthy();
+    });
+
+    await vi.advanceTimersByTimeAsync(600);
+    fireEvent.keyDown(document, { key: "z", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("Initial note")).toBeTruthy();
+    });
+  });
+
   it("toggles comment visibility while keeping markers active", async () => {
     await renderApp({
       annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]

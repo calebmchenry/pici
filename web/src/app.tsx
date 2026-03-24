@@ -5,10 +5,13 @@ import { DirectorySidebar } from "./components/DirectorySidebar";
 import { SaveIndicator } from "./components/SaveIndicator";
 import { StaleWarning } from "./components/StaleWarning";
 import { useAutoSave } from "./hooks/useAutoSave";
+import { useUndoRedo } from "./hooks/useUndoRedo";
 import { nudge } from "./lib/coordinates";
 import { layoutCommentCards, type CardSize, type PositionedCard } from "./lib/commentLayout";
 import { getAnnotations, getMeta, getSession } from "./lib/api";
 import type { Annotation, Meta, SessionInfo } from "./types";
+
+const COMMENT_HISTORY_DEBOUNCE_MS = 500;
 
 interface ImageBounds {
   width: number;
@@ -83,10 +86,28 @@ export function App() {
   const layoutFrameRef = useRef<number | null>(null);
   const loadRequestIdRef = useRef(0);
   const zoomActionsRef = useRef<ImageCanvasZoomActions | null>(null);
+  const annotationsRef = useRef<Annotation[]>([]);
+  const commentHistoryTimerRef = useRef<number | null>(null);
+  const pushHistoryRef = useRef<(next: Annotation[]) => void>(() => {});
+  const resetHistoryRef = useRef<(next: Annotation[]) => void>(() => {});
+
+  const setAnnotationsState = useCallback((next: Annotation[]) => {
+    annotationsRef.current = next;
+    setAnnotations(next);
+  }, []);
+
+  const clearPendingCommentHistoryPush = useCallback(() => {
+    if (commentHistoryTimerRef.current !== null) {
+      window.clearTimeout(commentHistoryTimerRef.current);
+      commentHistoryTimerRef.current = null;
+    }
+  }, []);
 
   const resetPerImageState = useCallback(() => {
+    clearPendingCommentHistoryPush();
     setMeta(null);
-    setAnnotations([]);
+    setAnnotationsState([]);
+    resetHistoryRef.current([]);
     setSelectedAnnotationId(null);
     setHoveredAnnotationId(null);
     setPendingPlacementId(null);
@@ -102,7 +123,7 @@ export function App() {
     setLayoutTick((current) => current + 1);
     cardSizeByIdRef.current = {};
     cardElementByIdRef.current.clear();
-  }, []);
+  }, [clearPendingCommentHistoryPush, setAnnotationsState]);
 
   const loadImageData = useCallback(async (path: string) => {
     const requestId = loadRequestIdRef.current + 1;
@@ -115,7 +136,8 @@ export function App() {
       }
 
       setMeta(metaResponse);
-      setAnnotations(annotationsResponse.annotations);
+      setAnnotationsState(annotationsResponse.annotations);
+      resetHistoryRef.current(annotationsResponse.annotations);
       setLoadError(null);
     } catch (error) {
       if (loadRequestIdRef.current !== requestId) {
@@ -129,7 +151,7 @@ export function App() {
         setDidLoadInitialData(true);
       }
     }
-  }, []);
+  }, [setAnnotationsState]);
 
   useEffect(() => {
     let canceled = false;
@@ -208,6 +230,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    return () => {
+      clearPendingCommentHistoryPush();
+    };
+  }, [clearPendingCommentHistoryPush]);
+
+  useEffect(() => {
     if (typeof ResizeObserver === "undefined") {
       return;
     }
@@ -264,7 +292,34 @@ export function App() {
     zoomActionsRef.current = actions;
   }, []);
 
+  const applyHistorySnapshot = useCallback(
+    (nextAnnotations: Annotation[]) => {
+      clearPendingCommentHistoryPush();
+      setAnnotationsState(nextAnnotations);
+      const activeIds = new Set(nextAnnotations.map((annotation) => annotation.id));
+      setSelectedAnnotationId((current) => (current && activeIds.has(current) ? current : null));
+      setHoveredAnnotationId((current) => (current && activeIds.has(current) ? current : null));
+      setPendingPlacementId((current) => (current && activeIds.has(current) ? current : null));
+      setNewestAnnotationId((current) => (current && activeIds.has(current) ? current : null));
+      setExitingCards({});
+      setEnteringCardIds({});
+      queueLayoutTick();
+    },
+    [clearPendingCommentHistoryPush, queueLayoutTick, setAnnotationsState]
+  );
+
   const canEdit = selectedImagePath !== null && didLoadInitialData && loadError === null && !imageUnavailable;
+  const { push: pushHistory, reset: resetHistory } = useUndoRedo<Annotation[]>({
+    enabled: canEdit,
+    maxDepth: 50,
+    onApply: applyHistorySnapshot
+  });
+
+  useEffect(() => {
+    pushHistoryRef.current = pushHistory;
+    resetHistoryRef.current = resetHistory;
+  }, [pushHistory, resetHistory]);
+
   const saveStatus = useAutoSave(annotations, {
     enabled: canEdit,
     path: selectedImagePath,
@@ -287,14 +342,18 @@ export function App() {
         return;
       }
 
+      const currentAnnotations = annotationsRef.current;
       const animateExit = options.animateExit ?? true;
-      const removedIndex = annotations.findIndex((annotation) => annotation.id === id);
+      const removedIndex = currentAnnotations.findIndex((annotation) => annotation.id === id);
       if (removedIndex === -1) {
         return;
       }
-      const removed = annotations[removedIndex];
+      const removed = currentAnnotations[removedIndex];
+      const nextAnnotations = currentAnnotations.filter((annotation) => annotation.id !== id);
 
-      setAnnotations((current) => current.filter((annotation) => annotation.id !== id));
+      clearPendingCommentHistoryPush();
+      setAnnotationsState(nextAnnotations);
+      pushHistoryRef.current(nextAnnotations);
       setSelectedAnnotationId((current) => (current === id ? null : current));
       setHoveredAnnotationId((current) => (current === id ? null : current));
       setPendingPlacementId((current) => (current === id ? null : current));
@@ -315,7 +374,7 @@ export function App() {
 
       queueLayoutTick();
     },
-    [annotations, canEdit, queueLayoutTick]
+    [canEdit, clearPendingCommentHistoryPush, queueLayoutTick, setAnnotationsState]
   );
 
   const handleAddAnnotation = useCallback(
@@ -324,6 +383,7 @@ export function App() {
         return;
       }
 
+      const currentAnnotations = annotationsRef.current;
       const nextAnnotation: Annotation = {
         id: crypto.randomUUID(),
         x,
@@ -331,17 +391,20 @@ export function App() {
         comment: ""
       };
 
-      let nextAnnotations = annotations;
+      let nextAnnotations = currentAnnotations;
       if (pendingPlacementId) {
-        const pending = annotations.find((annotation) => annotation.id === pendingPlacementId);
+        const pending = currentAnnotations.find((annotation) => annotation.id === pendingPlacementId);
         if (pending && pending.comment.trim().length === 0) {
-          nextAnnotations = annotations.filter((annotation) => annotation.id !== pendingPlacementId);
+          nextAnnotations = currentAnnotations.filter((annotation) => annotation.id !== pendingPlacementId);
           setExitingCards((current) => withoutKey(current, pendingPlacementId));
           setEnteringCardIds((current) => withoutKey(current, pendingPlacementId));
         }
       }
 
-      setAnnotations([...nextAnnotations, nextAnnotation]);
+      const finalAnnotations = [...nextAnnotations, nextAnnotation];
+      clearPendingCommentHistoryPush();
+      setAnnotationsState(finalAnnotations);
+      pushHistoryRef.current(finalAnnotations);
       setExitingCards((current) => withoutKey(current, nextAnnotation.id));
       setEnteringCardIds((current) => ({ ...current, [nextAnnotation.id]: true }));
       setNewestAnnotationId(nextAnnotation.id);
@@ -350,7 +413,7 @@ export function App() {
       setPendingPlacementId(nextAnnotation.id);
       queueLayoutTick();
     },
-    [annotations, canEdit, pendingPlacementId, queueLayoutTick]
+    [canEdit, clearPendingCommentHistoryPush, pendingPlacementId, queueLayoutTick, setAnnotationsState]
   );
 
   const handleCommentChange = useCallback(
@@ -359,13 +422,19 @@ export function App() {
         return;
       }
 
-      setAnnotations((current) =>
-        current.map((annotation) => (annotation.id === id ? { ...annotation, comment } : annotation))
+      const nextAnnotations = annotationsRef.current.map((annotation) =>
+        annotation.id === id ? { ...annotation, comment } : annotation
       );
+      setAnnotationsState(nextAnnotations);
       setPendingPlacementId((current) => (current === id ? null : current));
+      clearPendingCommentHistoryPush();
+      commentHistoryTimerRef.current = window.setTimeout(() => {
+        pushHistoryRef.current(nextAnnotations);
+        commentHistoryTimerRef.current = null;
+      }, COMMENT_HISTORY_DEBOUNCE_MS);
       queueLayoutTick();
     },
-    [canEdit, queueLayoutTick]
+    [canEdit, clearPendingCommentHistoryPush, queueLayoutTick, setAnnotationsState]
   );
 
   const handleCardElementRef = useCallback(
@@ -515,19 +584,20 @@ export function App() {
       }
 
       event.preventDefault();
-      setAnnotations((current) =>
-        current.map((annotation) => {
-          if (annotation.id !== selectedAnnotationId) {
-            return annotation;
-          }
+      const nextAnnotations = annotationsRef.current.map((annotation) => {
+        if (annotation.id !== selectedAnnotationId) {
+          return annotation;
+        }
 
-          const point = nudge(annotation.x, annotation.y, dx, dy, meta.width, meta.height);
-          return {
-            ...annotation,
-            ...point
-          };
-        })
-      );
+        const point = nudge(annotation.x, annotation.y, dx, dy, meta.width, meta.height);
+        return {
+          ...annotation,
+          ...point
+        };
+      });
+      clearPendingCommentHistoryPush();
+      setAnnotationsState(nextAnnotations);
+      pushHistoryRef.current(nextAnnotations);
       queueLayoutTick();
     };
 
@@ -535,7 +605,16 @@ export function App() {
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [canEdit, handleDelete, meta, pendingPlacementId, queueLayoutTick, selectedAnnotationId]);
+  }, [
+    canEdit,
+    clearPendingCommentHistoryPush,
+    handleDelete,
+    meta,
+    pendingPlacementId,
+    queueLayoutTick,
+    selectedAnnotationId,
+    setAnnotationsState
+  ]);
 
   useEffect(() => {
     if (!commentsVisible) {

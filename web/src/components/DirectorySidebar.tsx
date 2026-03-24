@@ -16,6 +16,11 @@ interface VisibleTreeItem {
   parentFolderPath: string | null;
 }
 
+interface ThumbnailImageProps {
+  filePath: string;
+  fileName: string;
+}
+
 const SIDEBAR_NAVIGATION_KEYS = new Set([
   "ArrowDown",
   "ArrowUp",
@@ -95,6 +100,34 @@ function collectVisibleTreeItems(
   }
 }
 
+function ThumbnailImage(props: ThumbnailImageProps) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [props.filePath]);
+
+  if (failed) {
+    return (
+      <div
+        className="sidebar-thumbnail sidebar-thumbnail-fallback"
+        aria-hidden="true"
+      />
+    );
+  }
+
+  return (
+    <img
+      className="sidebar-thumbnail"
+      src={`/api/thumbnail?path=${encodeURIComponent(props.filePath)}`}
+      loading="lazy"
+      alt={props.fileName}
+      aria-hidden="true"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 export function DirectorySidebar(props: DirectorySidebarProps) {
   const tree = useMemo(() => buildPathTree(props.files.map((file) => file.path)), [props.files]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
@@ -102,6 +135,13 @@ export function DirectorySidebar(props: DirectorySidebarProps) {
   );
   const [focusedIndex, setFocusedIndex] = useState(0);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const protectedFolders = useMemo(() => {
+    return new Set(ancestorFolders(props.currentPath));
+  }, [props.currentPath]);
+  const canCollapse = useCallback(
+    (folderPath: string) => !protectedFolders.has(folderPath),
+    [protectedFolders]
+  );
 
   useEffect(() => {
     const nextAncestors = ancestorFolders(props.currentPath);
@@ -170,36 +210,45 @@ export function DirectorySidebar(props: DirectorySidebarProps) {
     }
   }, [props.currentPath, visibleItems]);
 
-  const setFolderExpanded = useCallback((folderPath: string, expanded: boolean) => {
-    setExpandedFolders((current) => {
-      const next = new Set(current);
-      if (expanded) {
-        if (next.has(folderPath)) {
+  const setFolderExpanded = useCallback(
+    (folderPath: string, expanded: boolean) => {
+      setExpandedFolders((current) => {
+        const next = new Set(current);
+        if (expanded) {
+          if (next.has(folderPath)) {
+            return current;
+          }
+          next.add(folderPath);
+          return next;
+        }
+
+        if (!next.has(folderPath) || !canCollapse(folderPath)) {
           return current;
+        }
+        next.delete(folderPath);
+        return next;
+      });
+    },
+    [canCollapse]
+  );
+
+  const toggleFolder = useCallback(
+    (folderPath: string) => {
+      setExpandedFolders((current) => {
+        const next = new Set(current);
+        if (next.has(folderPath)) {
+          if (!canCollapse(folderPath)) {
+            return current;
+          }
+          next.delete(folderPath);
+          return next;
         }
         next.add(folderPath);
         return next;
-      }
-
-      if (!next.has(folderPath)) {
-        return current;
-      }
-      next.delete(folderPath);
-      return next;
-    });
-  }, []);
-
-  const toggleFolder = useCallback((folderPath: string) => {
-    setExpandedFolders((current) => {
-      const next = new Set(current);
-      if (next.has(folderPath)) {
-        next.delete(folderPath);
-      } else {
-        next.add(folderPath);
-      }
-      return next;
-    });
-  }, []);
+      });
+    },
+    [canCollapse]
+  );
 
   const focusItem = useCallback(
     (index: number) => {
@@ -407,12 +456,7 @@ export function DirectorySidebar(props: DirectorySidebarProps) {
               itemRefs.current[itemIndex] = element;
             }}
           >
-            <img
-              className="sidebar-thumbnail"
-              src={`/api/thumbnail?path=${encodeURIComponent(filePath)}`}
-              loading="lazy"
-              alt={node.name}
-            />
+            <ThumbnailImage filePath={filePath} fileName={node.name} />
             <span className="sidebar-node-label">{node.name}</span>
           </button>
         </li>

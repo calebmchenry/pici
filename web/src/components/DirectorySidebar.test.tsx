@@ -8,6 +8,11 @@ const FILES = [
   { name: "charlie.png", path: "sub/deep/charlie.png" }
 ];
 
+const FILES_WITH_EXTRA_FOLDER = [
+  ...FILES,
+  { name: "delta.png", path: "other/delta.png" }
+];
+
 describe("DirectorySidebar", () => {
   afterEach(() => {
     cleanup();
@@ -24,9 +29,13 @@ describe("DirectorySidebar", () => {
   it("renders thumbnail URLs for visible files", () => {
     render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
 
-    const thumbnail = screen.getByRole("img", { name: "alpha.png" });
-    expect(thumbnail.getAttribute("src")).toBe("/api/thumbnail?path=alpha.png");
-    expect(thumbnail.getAttribute("loading")).toBe("lazy");
+    const alphaButton = screen.getByRole("button", { name: "alpha.png" });
+    const thumbnail = alphaButton.querySelector("img.sidebar-thumbnail");
+
+    expect(thumbnail).toBeTruthy();
+    expect(thumbnail?.getAttribute("src")).toBe("/api/thumbnail?path=alpha.png");
+    expect(thumbnail?.getAttribute("loading")).toBe("lazy");
+    expect(thumbnail?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("expands and collapses folders", () => {
@@ -61,6 +70,138 @@ describe("DirectorySidebar", () => {
       expect(screen.getByRole("button", { name: "deep" }).getAttribute("aria-expanded")).toBe("true");
       expect(screen.getByRole("button", { name: "charlie.png" }).className).toContain("sidebar-file-button-active");
     });
+  });
+
+  it("does not collapse a protected ancestor folder on click", () => {
+    render(<DirectorySidebar files={FILES} currentPath="sub/deep/charlie.png" onSelect={vi.fn()} />);
+
+    const subFolder = screen.getByRole("button", { name: "sub" });
+    expect(subFolder.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "charlie.png" })).toBeTruthy();
+
+    fireEvent.click(subFolder);
+    expect(subFolder.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "charlie.png" })).toBeTruthy();
+  });
+
+  it("does not collapse a protected grandparent folder on click", () => {
+    const deepFiles = [
+      { name: "alpha.png", path: "alpha.png" },
+      { name: "echo.png", path: "a/b/c/d/echo.png" }
+    ];
+    render(
+      <DirectorySidebar files={deepFiles} currentPath="a/b/c/d/echo.png" onSelect={vi.fn()} />
+    );
+
+    const grandparent = screen.getByRole("button", { name: "a" });
+    expect(grandparent.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "echo.png" })).toBeTruthy();
+
+    fireEvent.click(grandparent);
+    expect(grandparent.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "echo.png" })).toBeTruthy();
+  });
+
+  it("does not collapse a protected ancestor folder on ArrowLeft", () => {
+    render(<DirectorySidebar files={FILES} currentPath="sub/deep/charlie.png" onSelect={vi.fn()} />);
+
+    const deepFolder = screen.getByRole("button", { name: "deep" });
+    deepFolder.focus();
+    fireEvent.keyDown(deepFolder, { key: "ArrowLeft" });
+
+    expect(deepFolder.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "charlie.png" })).toBeTruthy();
+  });
+
+  it("does not collapse a protected folder on Enter or Space", () => {
+    render(<DirectorySidebar files={FILES} currentPath="sub/deep/charlie.png" onSelect={vi.fn()} />);
+
+    const deepFolder = screen.getByRole("button", { name: "deep" });
+    deepFolder.focus();
+
+    fireEvent.keyDown(deepFolder, { key: "Enter" });
+    expect(deepFolder.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.keyDown(deepFolder, { key: " " });
+    expect(deepFolder.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "charlie.png" })).toBeTruthy();
+  });
+
+  it("still collapses non-protected folders", () => {
+    render(
+      <DirectorySidebar
+        files={FILES_WITH_EXTRA_FOLDER}
+        currentPath="sub/deep/charlie.png"
+        onSelect={vi.fn()}
+      />
+    );
+
+    const otherFolder = screen.getByRole("button", { name: "other" });
+    expect(otherFolder.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(otherFolder);
+    expect(otherFolder.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "delta.png" })).toBeTruthy();
+
+    fireEvent.click(otherFolder);
+    expect(otherFolder.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "delta.png" })).toBeNull();
+  });
+
+  it("allows previously protected folders to collapse after the active path changes", () => {
+    const onSelect = vi.fn();
+    const { rerender } = render(
+      <DirectorySidebar files={FILES} currentPath="sub/deep/charlie.png" onSelect={onSelect} />
+    );
+
+    const deepFolder = screen.getByRole("button", { name: "deep" });
+    fireEvent.click(deepFolder);
+    expect(deepFolder.getAttribute("aria-expanded")).toBe("true");
+
+    rerender(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={onSelect} />);
+
+    const deepAfterPathChange = screen.getByRole("button", { name: "deep" });
+    fireEvent.click(deepAfterPathChange);
+
+    expect(deepAfterPathChange.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "charlie.png" })).toBeNull();
+  });
+
+  it("falls back to a placeholder tile when a thumbnail fails", async () => {
+    render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
+
+    const alphaButton = screen.getByRole("button", { name: "alpha.png" });
+    const thumbnail = alphaButton.querySelector("img.sidebar-thumbnail");
+    if (!(thumbnail instanceof HTMLImageElement)) {
+      throw new Error("Thumbnail image not found");
+    }
+
+    fireEvent.error(thumbnail);
+
+    await waitFor(() => {
+      const fallback = alphaButton.querySelector("div.sidebar-thumbnail-fallback");
+      expect(fallback).toBeTruthy();
+      expect(fallback?.getAttribute("aria-hidden")).toBe("true");
+    });
+  });
+
+  it("keeps file selection working after thumbnail fallback", async () => {
+    const onSelect = vi.fn();
+    render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={onSelect} />);
+
+    const alphaButton = screen.getByRole("button", { name: "alpha.png" });
+    const thumbnail = alphaButton.querySelector("img.sidebar-thumbnail");
+    if (!(thumbnail instanceof HTMLImageElement)) {
+      throw new Error("Thumbnail image not found");
+    }
+
+    fireEvent.error(thumbnail);
+    await waitFor(() => {
+      expect(alphaButton.querySelector("div.sidebar-thumbnail-fallback")).toBeTruthy();
+    });
+
+    fireEvent.click(alphaButton);
+    expect(onSelect).toHaveBeenCalledWith("alpha.png");
   });
 
   it("moves focus with ArrowDown and ArrowUp through visible sidebar items", () => {

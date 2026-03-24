@@ -148,6 +148,10 @@ body {
   flex-shrink: 0;
 }
 
+.sidebar-thumbnail-fallback {
+  display: block;
+}
+
 .sidebar-node-label {
   min-width: 0;
   overflow: hidden;

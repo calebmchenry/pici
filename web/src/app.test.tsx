@@ -1150,6 +1150,42 @@ describe("App interactions", () => {
     expect(screen.getByRole("button", { name: "bravo.png" })).toBeTruthy();
   });
 
+  it("keeps the active nested directory image visible after selection changes", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "sub/bravo.png" },
+          { name: "charlie.png", path: "sub/deep/charlie.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "sub/bravo.png": { ...DEFAULT_META, image: "sub/bravo.png" },
+        "sub/deep/charlie.png": { ...DEFAULT_META, image: "sub/deep/charlie.png" }
+      }
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "sub" }));
+    fireEvent.click(screen.getByRole("button", { name: "deep" }));
+    fireEvent.click(screen.getByRole("button", { name: "charlie.png" }));
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("sub/deep/charlie.png");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "sub" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "deep" }), { key: "ArrowLeft" });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "sub" }).getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByRole("button", { name: "deep" }).getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByRole("button", { name: "charlie.png" }).getAttribute("aria-pressed")).toBe("true");
+    });
+  });
+
   it("hides the directory sidebar in file mode", async () => {
     await renderApp({
       session: {

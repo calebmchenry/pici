@@ -181,6 +181,20 @@ func TestRelativeImagePath(t *testing.T) {
 	}
 }
 
+func TestResolveImagePath(t *testing.T) {
+	t.Parallel()
+
+	colocatedJSON := filepath.Join("/tmp", "photo.jpg.pici.json")
+	if got := ResolveImagePath(colocatedJSON, "photo.jpg"); got != filepath.Join("/tmp", "photo.jpg") {
+		t.Fatalf("expected colocated image path %q, got %q", filepath.Join("/tmp", "photo.jpg"), got)
+	}
+
+	nestedJSON := filepath.Join("/tmp", "annotations", "photo.jpg.pici.json")
+	if got := ResolveImagePath(nestedJSON, "../images/photo.jpg"); got != filepath.Join("/tmp", "images", "photo.jpg") {
+		t.Fatalf("expected nested image path %q, got %q", filepath.Join("/tmp", "images", "photo.jpg"), got)
+	}
+}
+
 func TestImageDimensionsPNGAndJPEG(t *testing.T) {
 	t.Parallel()
 

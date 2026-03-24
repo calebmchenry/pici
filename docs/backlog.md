@@ -4,8 +4,8 @@ Unimplemented features from [INTENT.md](./INTENT.md).
 
 ## CLI
 
-- [ ] **`pici validate <file>`** — Validate a `.pici.json` file against the JSON Schema. Check that required properties exist, the referenced image resolves, and all annotation coordinates are within image bounds. Non-zero exit on failure for CI/hook use.
-- [ ] **`pici cat <file>`** — Dump annotations to stdout in plain text for quick inspection or piping into AI agent prompts.
+- [x] **`pici validate <file>`** — Validate a `.pici.json` file against the JSON Schema. Check that required properties exist, the referenced image resolves, and all annotation coordinates are within image bounds. Non-zero exit on failure for CI/hook use.
+- [x] **`pici cat <file>`** — Dump annotations to stdout in plain text for quick inspection or piping into AI agent prompts.
 - [ ] **`pici upgrade`** — Self-upgrade to the latest binary from GitHub releases.
 - [ ] **`pici annotate` directory mode** — When given a directory, open with a sidebar tree view of images in that directory. Default to current directory when no arguments are given.
 - [ ] **`pici annotate --out <dir>`** — Save `.pici.json` files to a specified output directory instead of alongside the source image.
@@ -38,8 +38,8 @@ Unimplemented features from [INTENT.md](./INTENT.md).
 
 ## Schema & Data
 
-- [ ] **`$schema` field in output** — Generated `.pici.json` files include a `"$schema"` field pointing to the schema for editor autocomplete/validation.
-- [ ] **Schema bundled in binary** — Ship `pici.schema.json` with the binary so `validate` can use it without network access.
+- [x] **`$schema` field in output** — Generated `.pici.json` files include a `"$schema"` field pointing to the schema for editor autocomplete/validation.
+- [x] **Schema bundled in binary** — Ship `pici.schema.json` with the binary so `validate` can use it without network access.
 
 ## Release & Distribution
 

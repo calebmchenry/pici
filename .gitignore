@@ -9,6 +9,7 @@
 *.exe
 *.test
 *.out
+internal/schema/pici.schema.json
 
 # Frontend dependencies and generated assets
 web/node_modules/

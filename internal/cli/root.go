@@ -10,10 +10,11 @@ import (
 )
 
 var errNotImplemented = errors.New("not yet implemented")
+var errCommandFailed = errors.New("command failed")
 
 func Execute() {
 	if err := NewRootCommand().Execute(); err != nil {
-		if errors.Is(err, errNotImplemented) {
+		if errors.Is(err, errNotImplemented) || errors.Is(err, errCommandFailed) {
 			os.Exit(1)
 		}
 

@@ -14,3 +14,12 @@ func RelativeImagePath(jsonPath, imagePath string) string {
 
 	return filepath.ToSlash(rel)
 }
+
+func ResolveImagePath(jsonPath, relativeImage string) string {
+	normalized := filepath.FromSlash(relativeImage)
+	if filepath.IsAbs(normalized) {
+		return filepath.Clean(normalized)
+	}
+
+	return filepath.Clean(filepath.Join(filepath.Dir(jsonPath), normalized))
+}

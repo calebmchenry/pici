@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/calebmchenry/pici/internal/annotations"
 	"github.com/spf13/cobra"
 )
 
@@ -40,28 +41,176 @@ func TestRootHelpListsSubcommands(t *testing.T) {
 	}
 }
 
-func TestStubCommandsReturnErrorAndPrintMessage(t *testing.T) {
-	testCases := []struct {
-		name string
-		args []string
-	}{
-		{name: "validate", args: []string{"validate", "example.pici.json"}},
-		{name: "cat", args: []string{"cat", "example.pici.json"}},
-		{name: "upgrade", args: []string{"upgrade"}},
+func TestUpgradeStubReturnsErrorAndPrintsMessage(t *testing.T) {
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "upgrade")
+	if !errors.Is(err, errNotImplemented) {
+		t.Fatalf("expected errNotImplemented, got %v", err)
+	}
+	if strings.TrimSpace(stderr) != "not yet implemented" {
+		t.Fatalf("expected stderr to be 'not yet implemented', got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestValidateCommandValidFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(imagePath); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	jsonPath := annotations.AnnotationPath(imagePath)
+	if err := annotations.Save(jsonPath, &annotations.File{
+		Image:  "photo.png",
+		Width:  8,
+		Height: 6,
+		Annotations: []annotations.Annotation{
+			{ID: "a1", X: 1, Y: 2, Comment: "note"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := NewRootCommand()
-			_, stderr, err := executeCommand(cmd, tc.args...)
-			if !errors.Is(err, errNotImplemented) {
-				t.Fatalf("expected errNotImplemented, got %v", err)
-			}
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "validate", jsonPath)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if !strings.Contains(stdout, "valid") {
+		t.Fatalf("expected stdout to contain valid, got %q", stdout)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
 
-			if strings.TrimSpace(stderr) != "not yet implemented" {
-				t.Fatalf("expected stderr to be 'not yet implemented', got %q", strings.TrimSpace(stderr))
-			}
-		})
+func TestValidateCommandInvalidFile(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "invalid.pici.json")
+	contents := `{
+  "$schema": "https://github.com/calebmchenry/pici/blob/main/pici.schema.json",
+  "image": "photo.png",
+  "width": "wide",
+  "height": 6,
+  "annotations": []
+}`
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatalf("write annotation file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "validate", path)
+	if !errors.Is(err, errCommandFailed) {
+		t.Fatalf("expected errCommandFailed, got %v", err)
+	}
+	if !strings.Contains(stderr, "width") {
+		t.Fatalf("expected stderr to contain width error, got %q", stderr)
+	}
+}
+
+func TestValidateCommandMissingFile(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "missing.pici.json")
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "validate", path)
+	if !errors.Is(err, errCommandFailed) {
+		t.Fatalf("expected errCommandFailed, got %v", err)
+	}
+	if !strings.Contains(stderr, "read annotation file") {
+		t.Fatalf("expected stderr to contain read error, got %q", stderr)
+	}
+}
+
+func TestCatCommandValidFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(imagePath); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	jsonPath := annotations.AnnotationPath(imagePath)
+	if err := annotations.Save(jsonPath, &annotations.File{
+		Image:  "photo.png",
+		Width:  8,
+		Height: 6,
+		Annotations: []annotations.Annotation{
+			{ID: "a1", X: 1, Y: 2, Comment: "first line\nsecond line"},
+			{ID: "a2", X: 4, Y: 5, Comment: "second"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "cat", jsonPath)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	expected := strings.Join([]string{
+		"Image: photo.png",
+		"Dimensions: 8x6",
+		"",
+		`[a1] (1, 2) first line\nsecond line`,
+		"[a2] (4, 5) second",
+		"",
+	}, "\n")
+	if stdout != expected {
+		t.Fatalf("unexpected cat output\ngot:\n%q\nwant:\n%q", stdout, expected)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestCatCommandZeroAnnotations(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(imagePath); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	jsonPath := annotations.AnnotationPath(imagePath)
+	if err := annotations.Save(jsonPath, &annotations.File{
+		Image:       "photo.png",
+		Width:       8,
+		Height:      6,
+		Annotations: []annotations.Annotation{},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "cat", jsonPath)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	expected := "Image: photo.png\nDimensions: 8x6\n"
+	if stdout != expected {
+		t.Fatalf("unexpected cat output\ngot:\n%q\nwant:\n%q", stdout, expected)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestCatCommandMissingFile(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "missing.pici.json")
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "cat", path)
+	if !errors.Is(err, errCommandFailed) {
+		t.Fatalf("expected errCommandFailed, got %v", err)
+	}
+	if !strings.Contains(stderr, "read annotation file") {
+		t.Fatalf("expected stderr to contain read error, got %q", stderr)
 	}
 }
 

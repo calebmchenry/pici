@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ImageCanvas } from "./components/ImageCanvas";
+import { ImageCanvas, type ImageCanvasZoomActions } from "./components/ImageCanvas";
 import { CommentCard } from "./components/CommentCard";
 import { DirectorySidebar } from "./components/DirectorySidebar";
 import { SaveIndicator } from "./components/SaveIndicator";
@@ -82,6 +82,7 @@ export function App() {
   const cardResizeObserverRef = useRef<ResizeObserver | null>(null);
   const layoutFrameRef = useRef<number | null>(null);
   const loadRequestIdRef = useRef(0);
+  const zoomActionsRef = useRef<ImageCanvasZoomActions | null>(null);
 
   const resetPerImageState = useCallback(() => {
     setMeta(null);
@@ -251,12 +252,17 @@ export function App() {
         return;
       }
 
+      zoomActionsRef.current?.resetZoom();
       resetPerImageState();
       setSelectedImagePath(path);
       void loadImageData(path);
     },
     [loadImageData, resetPerImageState, selectedImagePath]
   );
+
+  const handleZoomActionsChange = useCallback((actions: ImageCanvasZoomActions | null) => {
+    zoomActionsRef.current = actions;
+  }, []);
 
   const canEdit = selectedImagePath !== null && didLoadInitialData && loadError === null && !imageUnavailable;
   const saveStatus = useAutoSave(annotations, {
@@ -456,6 +462,25 @@ export function App() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      const zoomActions = zoomActionsRef.current;
+      if (zoomActions && (event.metaKey || event.ctrlKey) && !event.altKey) {
+        if (event.key === "=" || event.key === "+") {
+          event.preventDefault();
+          zoomActions.zoomIn();
+          return;
+        }
+        if (event.key === "-" || event.key === "_") {
+          event.preventDefault();
+          zoomActions.zoomOut();
+          return;
+        }
+        if (event.key === "0") {
+          event.preventDefault();
+          zoomActions.resetZoom();
+          return;
+        }
+      }
+
       if (event.key === "Escape") {
         if (pendingPlacementId) {
           handleDelete(pendingPlacementId, { animateExit: false });
@@ -648,6 +673,7 @@ export function App() {
               queueLayoutTick();
             }}
             onImageError={() => setImageUnavailable(true)}
+            onZoomActionsChange={handleZoomActionsChange}
           />
         ) : (
           <section className="canvas-placeholder">

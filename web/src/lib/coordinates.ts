@@ -27,6 +27,49 @@ export function clickToImageCoords(
   };
 }
 
+function clamp(value: number, min: number, max: number): number {
+  if (value < min) {
+    return min;
+  }
+  if (value > max) {
+    return max;
+  }
+  return value;
+}
+
+export function screenToImage(
+  clientX: number,
+  clientY: number,
+  viewportRect: RectLike,
+  scale: number,
+  panX: number,
+  panY: number,
+  naturalWidth: number,
+  naturalHeight: number,
+  renderedWidth: number,
+  renderedHeight: number
+): Point {
+  if (
+    naturalWidth <= 0 ||
+    naturalHeight <= 0 ||
+    renderedWidth <= 0 ||
+    renderedHeight <= 0 ||
+    scale === 0
+  ) {
+    return { x: 0, y: 0 };
+  }
+
+  const stageX = (clientX - viewportRect.left - panX) / scale;
+  const stageY = (clientY - viewportRect.top - panY) / scale;
+  const imageX = stageX * (naturalWidth / renderedWidth);
+  const imageY = stageY * (naturalHeight / renderedHeight);
+
+  return {
+    x: clamp(Math.round(imageX), 0, Math.max(0, naturalWidth - 1)),
+    y: clamp(Math.round(imageY), 0, Math.max(0, naturalHeight - 1))
+  };
+}
+
 export function nudge(
   x: number,
   y: number,

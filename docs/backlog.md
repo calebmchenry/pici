@@ -21,7 +21,7 @@ Unimplemented features from [INTENT.md](./INTENT.md).
 
 ## Web App — Interaction
 
-- [ ] **Zoom and pan** — Support zoom/pan for large images or small details. Store coordinates in original image space.
+- [x] **Zoom and pan** — Support zoom/pan for large images or small details. Store coordinates in original image space.
 - [x] **Marker selection** — Selected marker gets a highlight ring. Hovering a marker highlights its comment card and vice versa.
 - [x] **Keyboard shortcuts** — `Escape` to cancel placement, `Delete`/`Backspace` to remove selected annotation, arrow keys to nudge by 1px.
 - [x] **Toggle comment visibility** — Icon/button to show/hide all comment cards.

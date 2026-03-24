@@ -93,6 +93,15 @@ function setupFetch(options: RenderOptions = {}) {
 
 function setupBrowserMocks() {
   vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+  class PointerEventMock extends MouseEvent {
+    pointerId: number;
+
+    constructor(type: string, params?: MouseEventInit & { pointerId?: number }) {
+      super(type, params);
+      this.pointerId = params?.pointerId ?? 1;
+    }
+  }
+  vi.stubGlobal("PointerEvent", PointerEventMock);
   vi.stubGlobal(
     "requestAnimationFrame",
     ((callback: FrameRequestCallback) => window.setTimeout(() => callback(performance.now()), 0)) as (
@@ -156,6 +165,31 @@ function getCardByCommentValue(comment: string): HTMLElement {
 
 function setImageRect(image: HTMLImageElement, width = 100, height = 100) {
   vi.spyOn(image, "getBoundingClientRect").mockReturnValue({
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    right: width,
+    bottom: height,
+    width,
+    height,
+    toJSON: () => ({})
+  } as DOMRect);
+
+  Object.defineProperty(image, "offsetWidth", {
+    configurable: true,
+    get: () => width
+  });
+  Object.defineProperty(image, "offsetHeight", {
+    configurable: true,
+    get: () => height
+  });
+
+  const viewport = image.closest(".zoom-viewport") as HTMLElement | null;
+  if (!viewport) {
+    throw new Error("Zoom viewport not found");
+  }
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({
     x: 0,
     y: 0,
     left: 0,
@@ -293,6 +327,24 @@ describe("App interactions", () => {
     });
   });
 
+  it("stores native coordinates correctly when clicking while zoomed", async () => {
+    await renderApp({ annotations: [] });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+
+    fireEvent.click(screen.getByLabelText("Zoom in"));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Reset zoom").textContent).toBe("125%");
+    });
+
+    fireEvent.click(image, { clientX: 75, clientY: 75 });
+
+    const marker = await screen.findByLabelText("Annotation 1");
+    expect(marker.style.left).toBe("70%");
+    expect(marker.style.top).toBe("70%");
+  });
+
   it("Escape deletes a pending annotation placement immediately", async () => {
     await renderApp({ annotations: [] });
 
@@ -418,6 +470,10 @@ describe("App interactions", () => {
       annotations: [{ id: "a-1", x: 10, y: 10, comment: "Move me" }]
     });
 
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+    fireEvent.click(screen.getByLabelText("Zoom in"));
+
     const marker = await screen.findByLabelText("Annotation 1");
     fireEvent.click(marker);
     fireEvent.keyDown(document, { key: "ArrowRight" });
@@ -438,6 +494,10 @@ describe("App interactions", () => {
     await renderApp({
       annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]
     });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+    fireEvent.click(screen.getByLabelText("Zoom in"));
 
     const marker = await screen.findByLabelText("Annotation 1");
     const commentCard = getCardByCommentValue("Only note");
@@ -611,6 +671,41 @@ describe("App interactions", () => {
       });
 
     expect(requestedMetaPaths).toContain("bravo.png");
+  });
+
+  it("switching images resets zoom to fit", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      }
+    });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+    fireEvent.click(screen.getByLabelText("Zoom in"));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Reset zoom").textContent).toBe("125%");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Reset zoom").textContent).toBe("100%");
+    });
   });
 
   it("switching images cancels pending autosave and avoids stale PUTs", async () => {

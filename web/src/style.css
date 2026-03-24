@@ -201,12 +201,41 @@ body {
 .image-wrap {
   width: fit-content;
   max-width: 100%;
+  max-height: calc(70vh - 2rem);
+}
+
+.zoom-viewport {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  max-width: 100%;
+  max-height: calc(70vh - 2rem);
+  touch-action: manipulation;
+}
+
+.zoom-cursor-crosshair {
+  cursor: crosshair;
+}
+
+.zoom-cursor-grab {
+  cursor: grab;
+}
+
+.zoom-cursor-grabbing {
+  cursor: grabbing;
 }
 
 .image-stage {
   position: relative;
   max-width: 100%;
   max-height: calc(70vh - 2rem);
+  transform-origin: 0 0;
+  will-change: transform;
+  overflow: visible;
+}
+
+.image-stage-transition {
+  transition: transform 150ms ease-out;
 }
 
 .target-image {
@@ -215,7 +244,7 @@ body {
   max-height: calc(70vh - 2rem);
   border-radius: 10px;
   box-shadow: 0 18px 45px rgba(0, 0, 0, 0.38);
-  cursor: crosshair;
+  cursor: inherit;
 }
 
 .marker-layer {
@@ -245,7 +274,7 @@ body {
   position: absolute;
   border: 0;
   padding: 0 0.25rem;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(var(--marker-counter-scale, 1));
   box-shadow:
     0 0 0 2px rgba(30, 30, 34, 0.95),
     0 8px 18px rgba(255, 111, 87, 0.28);
@@ -254,8 +283,7 @@ body {
   transition:
     opacity 160ms ease,
     box-shadow 160ms ease,
-    filter 160ms ease,
-    transform 160ms ease;
+    filter 160ms ease;
 }
 
 .marker-hovered {
@@ -280,26 +308,26 @@ body {
 @keyframes marker-enter {
   0% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.94);
+    transform: translate(-50%, -50%) scale(calc(var(--marker-counter-scale, 1) * 0.94));
   }
   100% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    transform: translate(-50%, -50%) scale(var(--marker-counter-scale, 1));
   }
 }
 
 @keyframes marker-pulse {
   0% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.85);
+    transform: translate(-50%, -50%) scale(calc(var(--marker-counter-scale, 1) * 0.85));
   }
   65% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1.08);
+    transform: translate(-50%, -50%) scale(calc(var(--marker-counter-scale, 1) * 1.08));
   }
   100% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    transform: translate(-50%, -50%) scale(var(--marker-counter-scale, 1));
   }
 }
 
@@ -330,10 +358,11 @@ body {
   padding: 0.62rem 0.66rem;
   cursor: pointer;
   pointer-events: auto;
+  transform: scale(calc(1 / var(--zoom-scale, 1)));
+  transform-origin: top left;
   transition:
     top 200ms ease,
     left 200ms ease,
-    transform 200ms ease,
     background 140ms ease,
     border-color 140ms ease,
     opacity 140ms ease;
@@ -359,22 +388,18 @@ body {
 @keyframes card-in {
   0% {
     opacity: 0;
-    transform: translateY(8px) scale(0.97);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
   }
 }
 
 @keyframes card-out {
   0% {
     opacity: 1;
-    transform: translateY(0) scale(1);
   }
   100% {
     opacity: 0;
-    transform: translateY(-7px) scale(0.99);
   }
 }
 
@@ -469,6 +494,52 @@ body {
   height: 1.15rem;
 }
 
+.zoom-controls {
+  position: absolute;
+  right: 0.85rem;
+  bottom: 0.85rem;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 0.36rem;
+  border-radius: 999px;
+  padding: 0.35rem;
+  border: 1px solid rgba(149, 160, 181, 0.28);
+  background: rgba(39, 39, 44, 0.6);
+  backdrop-filter: blur(6px);
+}
+
+.zoom-control-button {
+  min-width: 2.05rem;
+  height: 2.05rem;
+  border: 0;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  padding: 0 0.45rem;
+  color: #ffd8bd;
+  background: rgba(255, 159, 90, 0.16);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 650;
+  line-height: 1;
+  transition: background 130ms ease, color 130ms ease, transform 130ms ease;
+}
+
+.zoom-control-button:hover {
+  background: rgba(255, 159, 90, 0.24);
+  color: #ffe6d3;
+}
+
+.zoom-control-button:active {
+  transform: translateY(1px);
+}
+
+.zoom-control-button[aria-label="Reset zoom"] {
+  min-width: 3.35rem;
+}
+
 .canvas-empty-state {
   margin: 0;
   position: absolute;
@@ -533,8 +604,13 @@ body {
   }
 
   .image-stage,
+  .zoom-viewport,
   .target-image {
     max-height: 58vh;
+  }
+
+  .zoom-controls {
+    display: none;
   }
 
   .floating-card-layer-stacked {
@@ -570,9 +646,11 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .image-stage-transition,
   .marker,
   .comment-card,
   .floating-card-layer,
+  .zoom-control-button,
   .visibility-toggle {
     transition-duration: 1ms !important;
   }

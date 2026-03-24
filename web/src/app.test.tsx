@@ -11,6 +11,12 @@ const DEFAULT_META: Meta = {
   storedHeight: 100
 };
 
+class ResizeObserverMock {
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = vi.fn();
+}
+
 interface RenderOptions {
   annotations?: Annotation[];
   meta?: Meta;
@@ -59,11 +65,58 @@ function setupFetch(options: RenderOptions = {}) {
   return { fetchMock };
 }
 
+function setupBrowserMocks() {
+  vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+  vi.stubGlobal(
+    "requestAnimationFrame",
+    ((callback: FrameRequestCallback) => window.setTimeout(() => callback(performance.now()), 0)) as (
+      callback: FrameRequestCallback
+    ) => number
+  );
+  vi.stubGlobal("cancelAnimationFrame", ((id: number) => window.clearTimeout(id)) as (id: number) => void);
+
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  const mediaQueryList: MediaQueryList = {
+    matches: false,
+    media: "(max-width: 960px)",
+    onchange: null,
+    addEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
+      if (typeof listener === "function") {
+        listeners.add(listener as (event: MediaQueryListEvent) => void);
+      }
+    },
+    removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
+      if (typeof listener === "function") {
+        listeners.delete(listener as (event: MediaQueryListEvent) => void);
+      }
+    },
+    addListener: (listener: (event: MediaQueryListEvent) => void) => {
+      listeners.add(listener);
+    },
+    removeListener: (listener: (event: MediaQueryListEvent) => void) => {
+      listeners.delete(listener);
+    },
+    dispatchEvent: (event: Event) => {
+      listeners.forEach((listener) => listener(event as MediaQueryListEvent));
+      return true;
+    }
+  };
+  vi.stubGlobal("matchMedia", vi.fn().mockReturnValue(mediaQueryList));
+}
+
 async function renderApp(options: RenderOptions = {}) {
   const api = setupFetch(options);
   render(<App />);
-  await screen.findByText(DEFAULT_META.image);
+  await screen.findByText((options.meta ?? DEFAULT_META).image);
   return api;
+}
+
+function getCardByAnnotationId(id: string): HTMLElement {
+  const card = document.querySelector(`[data-annotation-id="${id}"]`);
+  if (!card) {
+    throw new Error(`Card not found for id: ${id}`);
+  }
+  return card as HTMLElement;
 }
 
 function getCardByCommentValue(comment: string): HTMLElement {
@@ -91,6 +144,8 @@ function setImageRect(image: HTMLImageElement, width = 100, height = 100) {
 
 describe("App interactions", () => {
   beforeEach(() => {
+    setupBrowserMocks();
+
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
       configurable: true,
       value: vi.fn()
@@ -167,7 +222,7 @@ describe("App interactions", () => {
     });
   });
 
-  it("deletes via icon and clears stale selection state", async () => {
+  it("deletes via icon and removes the card on animation end", async () => {
     await renderApp({
       annotations: [
         { id: "a-1", x: 20, y: 20, comment: "First note" },
@@ -175,8 +230,7 @@ describe("App interactions", () => {
       ]
     });
 
-    const marker1 = await screen.findByLabelText("Annotation 1");
-    const marker2 = screen.getByLabelText("Annotation 2");
+    const marker2 = await screen.findByLabelText("Annotation 2");
     fireEvent.click(marker2);
 
     const secondCard = getCardByCommentValue("Second note");
@@ -187,8 +241,13 @@ describe("App interactions", () => {
 
     fireEvent.click(deleteButton);
     await waitFor(() => {
+      expect(secondCard.className).toContain("card-out");
       expect(screen.queryByLabelText("Annotation 2")).toBeNull();
-      expect(marker1.className).not.toContain("marker-selected");
+    });
+
+    fireEvent.animationEnd(secondCard, { animationName: "card-out" });
+    await waitFor(() => {
+      expect(screen.queryByDisplayValue("Second note")).toBeNull();
     });
   });
 
@@ -208,7 +267,7 @@ describe("App interactions", () => {
     });
   });
 
-  it("Escape deletes a pending annotation placement", async () => {
+  it("Escape deletes a pending annotation placement immediately", async () => {
     await renderApp({ annotations: [] });
 
     const image = screen.getByAltText("Target annotation") as HTMLImageElement;
@@ -221,6 +280,25 @@ describe("App interactions", () => {
     await waitFor(() => {
       expect(screen.queryByLabelText("Annotation 1")).toBeNull();
       expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+    });
+  });
+
+  it("replaces a previous empty pending annotation when adding another", async () => {
+    await renderApp({ annotations: [] });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+
+    fireEvent.click(image, { clientX: 10, clientY: 10 });
+    await screen.findByLabelText("Annotation 1");
+    expect(getCardByAnnotationId("generated-1")).toBeTruthy();
+
+    fireEvent.click(image, { clientX: 60, clientY: 60 });
+
+    await waitFor(() => {
+      expect(screen.getAllByLabelText(/Annotation /)).toHaveLength(1);
+      expect(document.querySelector('[data-annotation-id="generated-1"]')).toBeNull();
+      expect(document.querySelector('[data-annotation-id="generated-2"]')).toBeTruthy();
     });
   });
 
@@ -255,7 +333,14 @@ describe("App interactions", () => {
 
     const marker1 = await screen.findByLabelText("Annotation 1");
     fireEvent.click(marker1);
+    const firstCard = getCardByCommentValue("First note");
     fireEvent.keyDown(document, { key: "Delete" });
+
+    await waitFor(() => {
+      expect(firstCard.className).toContain("card-out");
+      expect(screen.queryByLabelText("Annotation 1")).toBeTruthy();
+    });
+    fireEvent.animationEnd(firstCard, { animationName: "card-out" });
 
     await waitFor(() => {
       expect(screen.queryByDisplayValue("First note")).toBeNull();
@@ -265,10 +350,16 @@ describe("App interactions", () => {
 
     const remainingMarker = screen.getByLabelText("Annotation 1");
     fireEvent.click(remainingMarker);
+    const remainingCard = getCardByCommentValue("Second note");
     fireEvent.keyDown(document, { key: "Backspace" });
 
     await waitFor(() => {
+      expect(remainingCard.className).toContain("card-out");
       expect(screen.queryByLabelText("Annotation 1")).toBeNull();
+    });
+    fireEvent.animationEnd(remainingCard, { animationName: "card-out" });
+
+    await waitFor(() => {
       expect(screen.queryAllByRole("textbox")).toHaveLength(0);
     });
   });
@@ -291,6 +382,7 @@ describe("App interactions", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Annotation 1")).toBeTruthy();
       expect(marker.style.left).toBe(initialLeft);
+      expect(screen.getByDisplayValue("Editable note")).toBeTruthy();
     });
   });
 
@@ -308,7 +400,7 @@ describe("App interactions", () => {
       expect(marker.style.left).toBe("11%");
     });
 
-    await vi.advanceTimersByTimeAsync(850);
+    await vi.advanceTimersByTimeAsync(900);
 
     const putCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
     expect(putCalls.length).toBe(1);
@@ -316,7 +408,7 @@ describe("App interactions", () => {
     expect(payload.annotations[0]).toMatchObject({ id: "a-1", x: 11, y: 10 });
   });
 
-  it("toggles comment visibility while keeping markers visible", async () => {
+  it("toggles comment visibility while keeping markers active", async () => {
     await renderApp({
       annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]
     });
@@ -329,16 +421,83 @@ describe("App interactions", () => {
     });
 
     const toggle = screen.getByLabelText("Hide comments");
+    const layer = document.querySelector(".floating-card-layer");
+    if (!layer) {
+      throw new Error("Floating card layer not found");
+    }
+
     fireEvent.click(toggle);
 
     await waitFor(() => {
-      expect(screen.queryByRole("heading", { name: "Annotations" })).toBeNull();
-      expect(screen.getByLabelText("Annotation 1")).toBeTruthy();
+      expect(layer.className).toContain("floating-card-layer-hidden");
       expect(screen.getByLabelText("Show comments").getAttribute("aria-pressed")).toBe("false");
       expect(screen.getByLabelText("Annotation 1").className).not.toContain("marker-hovered");
     });
 
-    const workspace = document.querySelector(".workspace");
-    expect(workspace?.className).toContain("workspace--comments-hidden");
+    fireEvent.click(screen.getByLabelText("Annotation 1"));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Annotation 1").className).toContain("marker-selected");
+    });
+  });
+
+  it("applies and clears the marker pulse class lifecycle", async () => {
+    await renderApp({ annotations: [] });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+    fireEvent.click(image, { clientX: 30, clientY: 30 });
+
+    const marker = await screen.findByLabelText("Annotation 1");
+    expect(marker.className).toContain("marker-new");
+
+    fireEvent.animationEnd(marker, { animationName: "marker-pulse" });
+    await waitFor(() => {
+      expect(screen.getByLabelText("Annotation 1").className).not.toContain("marker-new");
+    });
+  });
+
+  it("applies card entry and exit classes, then removes exiting card on animation end", async () => {
+    await renderApp({ annotations: [] });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+    fireEvent.click(image, { clientX: 45, clientY: 45 });
+
+    const enteredCard = getCardByAnnotationId("generated-1");
+    expect(enteredCard.className).toContain("card-in");
+    fireEvent.animationEnd(enteredCard, { animationName: "card-in" });
+    await waitFor(() => {
+      expect(getCardByAnnotationId("generated-1").className).not.toContain("card-in");
+    });
+
+    const deleteButton = getCardByAnnotationId("generated-1").querySelector<HTMLButtonElement>(
+      ".comment-delete"
+    );
+    if (!deleteButton) {
+      throw new Error("Delete button not found");
+    }
+
+    fireEvent.click(deleteButton);
+    const exitingCard = getCardByAnnotationId("generated-1");
+    expect(exitingCard.className).toContain("card-out");
+
+    fireEvent.animationEnd(exitingCard, { animationName: "card-out" });
+    await waitFor(() => {
+      expect(document.querySelector('[data-annotation-id="generated-1"]')).toBeNull();
+    });
+  });
+
+  it("shows an empty-state hint before first annotation and hides it after", async () => {
+    await renderApp({ annotations: [] });
+
+    expect(screen.getByText("Click anywhere on the image to place your first marker.")).toBeTruthy();
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+    fireEvent.click(image, { clientX: 20, clientY: 20 });
+
+    await waitFor(() => {
+      expect(screen.queryByText("Click anywhere on the image to place your first marker.")).toBeNull();
+    });
   });
 });

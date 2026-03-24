@@ -29,11 +29,11 @@ Unimplemented features from [INTENT.md](./INTENT.md).
 
 ## Web App — Look & Feel
 
-- [ ] **Dark UI** — Neutral dark gray background, minimal chrome, no heavy toolbars.
-- [ ] **Numbered markers** — Small numbered circles (colored dot with 1, 2, 3) in warm orange/coral accent.
-- [ ] **Pulse animation** — Subtle pulse when a new marker is placed.
-- [ ] **Smooth transitions** — Markers and cards animate in; overall feel of a lightweight design tool.
-- [ ] **Card reflow** — Comment cards float near their marker but reflow to avoid overlap and off-screen clipping.
+- [x] **Dark UI** — Neutral dark gray background, minimal chrome, no heavy toolbars.
+- [x] **Numbered markers** — Small numbered circles (colored dot with 1, 2, 3) in warm orange/coral accent.
+- [x] **Pulse animation** — Subtle pulse when a new marker is placed.
+- [x] **Smooth transitions** — Markers and cards animate in; overall feel of a lightweight design tool.
+- [x] **Card reflow** — Comment cards float near their marker but reflow to avoid overlap and off-screen clipping.
 - [ ] **Directory sidebar** — Slim left sidebar with image thumbnails and filenames when opened on a directory.
 
 ## Schema & Data

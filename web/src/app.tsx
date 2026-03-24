@@ -1,12 +1,27 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
-import { getAnnotations, getMeta } from "./lib/api";
-import { useAutoSave } from "./hooks/useAutoSave";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ImageCanvas } from "./components/ImageCanvas";
-import { CommentPanel } from "./components/CommentPanel";
+import { CommentCard } from "./components/CommentCard";
 import { SaveIndicator } from "./components/SaveIndicator";
 import { StaleWarning } from "./components/StaleWarning";
+import { useAutoSave } from "./hooks/useAutoSave";
 import { nudge } from "./lib/coordinates";
+import { layoutCommentCards, type CardSize, type PositionedCard } from "./lib/commentLayout";
+import { getAnnotations, getMeta } from "./lib/api";
 import type { Annotation, Meta } from "./types";
+
+interface ImageBounds {
+  width: number;
+  height: number;
+}
+
+interface ExitingCard {
+  annotation: Annotation;
+  index: number;
+}
+
+interface DeleteOptions {
+  animateExit?: boolean;
+}
 
 function isEditableElement(element: Element | null): boolean {
   if (element instanceof HTMLTextAreaElement) {
@@ -24,8 +39,20 @@ function isEditableElement(element: Element | null): boolean {
   return false;
 }
 
-function classNames(...values: Array<string | false>): string {
-  return values.filter(Boolean).join(" ");
+function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in record)) {
+    return record;
+  }
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+function readStackedLayout(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(max-width: 960px)").matches;
 }
 
 export function App() {
@@ -40,6 +67,17 @@ export function App() {
   const [commentsVisible, setCommentsVisible] = useState(true);
   const [pendingPlacementId, setPendingPlacementId] = useState<string | null>(null);
   const [staleDismissed, setStaleDismissed] = useState(false);
+  const [isStackedLayout, setIsStackedLayout] = useState(readStackedLayout);
+  const [exitingCards, setExitingCards] = useState<Record<string, ExitingCard>>({});
+  const [enteringCardIds, setEnteringCardIds] = useState<Record<string, true>>({});
+  const [imageBounds, setImageBounds] = useState<ImageBounds>({ width: 0, height: 0 });
+  const [layoutTick, setLayoutTick] = useState(0);
+  const [cardLayout, setCardLayout] = useState<Record<string, PositionedCard>>({});
+
+  const cardSizeByIdRef = useRef<Record<string, CardSize>>({});
+  const cardElementByIdRef = useRef<Map<string, HTMLElement>>(new Map());
+  const cardResizeObserverRef = useRef<ResizeObserver | null>(null);
+  const layoutFrameRef = useRef<number | null>(null);
 
   useEffect(() => {
     let canceled = false;
@@ -74,6 +112,88 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+
+    const media = window.matchMedia("(max-width: 960px)");
+    const handleChange = () => {
+      setIsStackedLayout(media.matches);
+    };
+
+    handleChange();
+
+    if (typeof media.addEventListener === "function") {
+      media.addEventListener("change", handleChange);
+      return () => {
+        media.removeEventListener("change", handleChange);
+      };
+    }
+
+    media.addListener(handleChange);
+    return () => {
+      media.removeListener(handleChange);
+    };
+  }, []);
+
+  const queueLayoutTick = useCallback(() => {
+    if (layoutFrameRef.current !== null) {
+      return;
+    }
+    layoutFrameRef.current = window.requestAnimationFrame(() => {
+      layoutFrameRef.current = null;
+      setLayoutTick((current) => current + 1);
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (layoutFrameRef.current !== null) {
+        window.cancelAnimationFrame(layoutFrameRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      let changed = false;
+      for (const entry of entries) {
+        const element = entry.target as HTMLElement;
+        const annotationId = element.dataset.annotationId;
+        if (!annotationId) {
+          continue;
+        }
+
+        const width = Math.round(entry.contentRect.width);
+        const height = Math.round(entry.contentRect.height);
+        const current = cardSizeByIdRef.current[annotationId];
+
+        if (!current || current.width !== width || current.height !== height) {
+          cardSizeByIdRef.current[annotationId] = { width, height };
+          changed = true;
+        }
+      }
+      if (changed) {
+        queueLayoutTick();
+      }
+    });
+
+    cardResizeObserverRef.current = observer;
+    for (const element of cardElementByIdRef.current.values()) {
+      observer.observe(element);
+    }
+
+    return () => {
+      observer.disconnect();
+      cardResizeObserverRef.current = null;
+    };
+  }, [queueLayoutTick]);
+
   const canEdit = didLoadInitialData && loadError === null && !imageUnavailable;
   const saveStatus = useAutoSave(annotations, { enabled: canEdit });
 
@@ -87,58 +207,170 @@ export function App() {
     return meta.storedWidth !== meta.width || meta.storedHeight !== meta.height;
   }, [meta, staleDismissed]);
 
-  const handleDelete = (id: string) => {
-    if (!canEdit) {
-      return;
-    }
+  const handleDelete = useCallback(
+    (id: string, options: DeleteOptions = {}) => {
+      if (!canEdit) {
+        return;
+      }
 
-    setAnnotations((current) => current.filter((annotation) => annotation.id !== id));
-    setSelectedAnnotationId((current) => (current === id ? null : current));
-    setHoveredAnnotationId((current) => (current === id ? null : current));
-    setPendingPlacementId((current) => (current === id ? null : current));
-    setNewestAnnotationId((current) => (current === id ? null : current));
-  };
+      const animateExit = options.animateExit ?? true;
+      const removedIndex = annotations.findIndex((annotation) => annotation.id === id);
+      if (removedIndex === -1) {
+        return;
+      }
+      const removed = annotations[removedIndex];
 
-  const handleAddAnnotation = (x: number, y: number) => {
-    if (!canEdit) {
-      return;
-    }
+      setAnnotations((current) => current.filter((annotation) => annotation.id !== id));
+      setSelectedAnnotationId((current) => (current === id ? null : current));
+      setHoveredAnnotationId((current) => (current === id ? null : current));
+      setPendingPlacementId((current) => (current === id ? null : current));
+      setNewestAnnotationId((current) => (current === id ? null : current));
+      setEnteringCardIds((current) => withoutKey(current, id));
 
-    const annotation: Annotation = {
-      id: crypto.randomUUID(),
-      x,
-      y,
-      comment: ""
-    };
+      if (animateExit) {
+        setExitingCards((current) => ({
+          ...current,
+          [id]: {
+            annotation: removed,
+            index: removedIndex
+          }
+        }));
+      } else {
+        setExitingCards((current) => withoutKey(current, id));
+      }
 
-    setAnnotations((current) => {
-      let next = current;
+      queueLayoutTick();
+    },
+    [annotations, canEdit, queueLayoutTick]
+  );
+
+  const handleAddAnnotation = useCallback(
+    (x: number, y: number) => {
+      if (!canEdit) {
+        return;
+      }
+
+      const nextAnnotation: Annotation = {
+        id: crypto.randomUUID(),
+        x,
+        y,
+        comment: ""
+      };
+
+      let nextAnnotations = annotations;
       if (pendingPlacementId) {
-        const pending = current.find((item) => item.id === pendingPlacementId);
+        const pending = annotations.find((annotation) => annotation.id === pendingPlacementId);
         if (pending && pending.comment.trim().length === 0) {
-          next = current.filter((item) => item.id !== pendingPlacementId);
+          nextAnnotations = annotations.filter((annotation) => annotation.id !== pendingPlacementId);
+          setExitingCards((current) => withoutKey(current, pendingPlacementId));
+          setEnteringCardIds((current) => withoutKey(current, pendingPlacementId));
         }
       }
 
-      return [...next, annotation];
-    });
+      setAnnotations([...nextAnnotations, nextAnnotation]);
+      setExitingCards((current) => withoutKey(current, nextAnnotation.id));
+      setEnteringCardIds((current) => ({ ...current, [nextAnnotation.id]: true }));
+      setNewestAnnotationId(nextAnnotation.id);
+      setSelectedAnnotationId(nextAnnotation.id);
+      setHoveredAnnotationId(null);
+      setPendingPlacementId(nextAnnotation.id);
+      queueLayoutTick();
+    },
+    [annotations, canEdit, pendingPlacementId, queueLayoutTick]
+  );
 
-    setNewestAnnotationId(annotation.id);
-    setSelectedAnnotationId(annotation.id);
-    setHoveredAnnotationId(null);
-    setPendingPlacementId(annotation.id);
-  };
+  const handleCommentChange = useCallback(
+    (id: string, comment: string) => {
+      if (!canEdit) {
+        return;
+      }
 
-  const handleCommentChange = (id: string, comment: string) => {
-    if (!canEdit) {
+      setAnnotations((current) =>
+        current.map((annotation) => (annotation.id === id ? { ...annotation, comment } : annotation))
+      );
+      setPendingPlacementId((current) => (current === id ? null : current));
+      queueLayoutTick();
+    },
+    [canEdit, queueLayoutTick]
+  );
+
+  const handleCardElementRef = useCallback(
+    (id: string, element: HTMLElement | null) => {
+      const previous = cardElementByIdRef.current.get(id);
+      if (previous && previous !== element) {
+        cardResizeObserverRef.current?.unobserve(previous);
+      }
+
+      if (!element) {
+        cardElementByIdRef.current.delete(id);
+        delete cardSizeByIdRef.current[id];
+        queueLayoutTick();
+        return;
+      }
+
+      if (previous === element) {
+        return;
+      }
+
+      cardElementByIdRef.current.set(id, element);
+      cardResizeObserverRef.current?.observe(element);
+
+      const rect = element.getBoundingClientRect();
+      cardSizeByIdRef.current[id] = {
+        width: Math.round(rect.width),
+        height: Math.round(rect.height)
+      };
+      queueLayoutTick();
+    },
+    [queueLayoutTick]
+  );
+
+  const cardsToRender = useMemo(() => {
+    const activeIds = new Set(annotations.map((annotation) => annotation.id));
+    const activeCards = annotations.map((annotation, index) => ({
+      annotation,
+      index,
+      isExiting: false
+    }));
+
+    const exitCards = Object.values(exitingCards)
+      .filter((card) => !activeIds.has(card.annotation.id))
+      .sort((a, b) => a.index - b.index)
+      .map((card) => ({
+        annotation: card.annotation,
+        index: card.index,
+        isExiting: true
+      }));
+
+    return [...activeCards, ...exitCards];
+  }, [annotations, exitingCards]);
+
+  useEffect(() => {
+    if (!meta || imageBounds.width <= 0 || imageBounds.height <= 0 || cardsToRender.length === 0) {
+      setCardLayout({});
       return;
     }
 
-    setAnnotations((current) =>
-      current.map((annotation) => (annotation.id === id ? { ...annotation, comment } : annotation))
-    );
-    setPendingPlacementId((current) => (current === id ? null : current));
-  };
+    const anchors = cardsToRender.map(({ annotation }) => ({
+      id: annotation.id,
+      x: (annotation.x / meta.width) * imageBounds.width,
+      y: (annotation.y / meta.height) * imageBounds.height
+    }));
+
+    const nextLayout = layoutCommentCards(anchors, cardSizeByIdRef.current, imageBounds, {
+      minGap: 14,
+      defaultCardSize: { width: 250, height: 130 }
+    });
+    setCardLayout(nextLayout);
+  }, [
+    cardsToRender,
+    commentsVisible,
+    imageBounds.height,
+    imageBounds.width,
+    isStackedLayout,
+    layoutTick,
+    meta
+  ]);
 
   useEffect(() => {
     if (!newestAnnotationId) {
@@ -147,7 +379,7 @@ export function App() {
 
     const timeout = window.setTimeout(() => {
       setNewestAnnotationId((current) => (current === newestAnnotationId ? null : current));
-    }, 350);
+    }, 450);
 
     return () => {
       window.clearTimeout(timeout);
@@ -158,7 +390,7 @@ export function App() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         if (pendingPlacementId) {
-          handleDelete(pendingPlacementId);
+          handleDelete(pendingPlacementId, { animateExit: false });
         } else {
           setSelectedAnnotationId(null);
         }
@@ -203,19 +435,63 @@ export function App() {
           };
         })
       );
+      queueLayoutTick();
     };
 
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [canEdit, handleDelete, meta, pendingPlacementId, selectedAnnotationId]);
+  }, [canEdit, handleDelete, meta, pendingPlacementId, queueLayoutTick, selectedAnnotationId]);
 
   useEffect(() => {
     if (!commentsVisible) {
       setHoveredAnnotationId(null);
     }
   }, [commentsVisible]);
+
+  const cardLayer = cardsToRender.map((card) => {
+    const isExiting = card.isExiting;
+    const isEntering = Boolean(enteringCardIds[card.annotation.id]) && !isExiting;
+    const layout = cardLayout[card.annotation.id];
+    const style = isStackedLayout
+      ? undefined
+      : {
+          left: `${Math.round(layout?.left ?? 0)}px`,
+          top: `${Math.round(layout?.top ?? 0)}px`
+        };
+
+    return (
+      <CommentCard
+        key={card.annotation.id}
+        annotation={card.annotation}
+        index={card.index}
+        style={style}
+        disabled={!canEdit || isExiting}
+        isSelected={!isExiting && card.annotation.id === selectedAnnotationId}
+        isHovered={!isExiting && card.annotation.id === hoveredAnnotationId}
+        isEntering={isEntering}
+        isExiting={isExiting}
+        isStackedLayout={isStackedLayout}
+        onCommentChange={handleCommentChange}
+        onDelete={(id) => handleDelete(id)}
+        onSelect={setSelectedAnnotationId}
+        onEntryAnimationEnd={(id) => setEnteringCardIds((current) => withoutKey(current, id))}
+        onExitAnimationEnd={(id) => setExitingCards((current) => withoutKey(current, id))}
+        onElementRef={handleCardElementRef}
+        onMouseEnter={() => {
+          if (!isExiting) {
+            setHoveredAnnotationId(card.annotation.id);
+          }
+        }}
+        onMouseLeave={() => {
+          if (!isExiting) {
+            setHoveredAnnotationId(null);
+          }
+        }}
+      />
+    );
+  });
 
   return (
     <main className="app-shell">
@@ -230,7 +506,10 @@ export function App() {
             className="visibility-toggle"
             aria-label={commentsVisible ? "Hide comments" : "Show comments"}
             aria-pressed={commentsVisible}
-            onClick={() => setCommentsVisible((value) => !value)}
+            onClick={() => {
+              setCommentsVisible((current) => !current);
+              queueLayoutTick();
+            }}
           >
             {commentsVisible ? (
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -269,7 +548,7 @@ export function App() {
         />
       ) : null}
 
-      <section className={classNames("workspace", !commentsVisible && "workspace--comments-hidden")}>
+      <section className="workspace">
         {meta ? (
           <ImageCanvas
             annotations={annotations}
@@ -278,9 +557,25 @@ export function App() {
             newestAnnotationId={newestAnnotationId}
             selectedId={selectedAnnotationId}
             hoveredId={hoveredAnnotationId}
+            commentsVisible={commentsVisible}
+            isStackedLayout={isStackedLayout}
+            emptyStateVisible={annotations.length === 0}
+            cards={cardLayer}
             onAddAnnotation={handleAddAnnotation}
             onSelectAnnotation={setSelectedAnnotationId}
             onHoverAnnotation={setHoveredAnnotationId}
+            onMarkerAnimationEnd={(id) => setNewestAnnotationId((current) => (current === id ? null : current))}
+            onImageBoundsChange={(width, height) => {
+              const nextWidth = Math.round(width);
+              const nextHeight = Math.round(height);
+              setImageBounds((current) => {
+                if (current.width === nextWidth && current.height === nextHeight) {
+                  return current;
+                }
+                return { width: nextWidth, height: nextHeight };
+              });
+              queueLayoutTick();
+            }}
             onImageError={() => setImageUnavailable(true)}
           />
         ) : (
@@ -288,18 +583,6 @@ export function App() {
             <p>Loading image...</p>
           </section>
         )}
-        {commentsVisible ? (
-          <CommentPanel
-            annotations={annotations}
-            disabled={!canEdit}
-            selectedAnnotationId={selectedAnnotationId}
-            hoveredAnnotationId={hoveredAnnotationId}
-            onCommentChange={handleCommentChange}
-            onDelete={handleDelete}
-            onSelectAnnotation={setSelectedAnnotationId}
-            onHoverAnnotation={setHoveredAnnotationId}
-          />
-        ) : null}
       </section>
 
       {imageUnavailable ? (

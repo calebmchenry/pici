@@ -29,6 +29,7 @@ builds:
 
 archives:
   - id: pici
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
     formats:
       - tar.gz
     format_overrides:

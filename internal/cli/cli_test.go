@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -41,14 +42,48 @@ func TestRootHelpListsSubcommands(t *testing.T) {
 	}
 }
 
-func TestUpgradeStubReturnsErrorAndPrintsMessage(t *testing.T) {
+func TestUpgradeSuccess(t *testing.T) {
+	originalRunUpgrade := runUpgrade
+	t.Cleanup(func() {
+		runUpgrade = originalRunUpgrade
+	})
+
+	runUpgrade = func(cmd *cobra.Command) error {
+		fmt.Fprintln(cmd.OutOrStdout(), "Upgraded pici from v1.0.0 to v1.1.0")
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "upgrade")
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if !strings.Contains(stdout, "Upgraded pici from v1.0.0 to v1.1.0") {
+		t.Fatalf("expected success message in stdout, got %q", stdout)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestUpgradeFailure(t *testing.T) {
+	originalRunUpgrade := runUpgrade
+	t.Cleanup(func() {
+		runUpgrade = originalRunUpgrade
+	})
+
+	runUpgrade = func(cmd *cobra.Command) error {
+		fmt.Fprintln(cmd.ErrOrStderr(), "upgrade failed")
+		return errCommandFailed
+	}
+
 	cmd := NewRootCommand()
 	_, stderr, err := executeCommand(cmd, "upgrade")
-	if !errors.Is(err, errNotImplemented) {
-		t.Fatalf("expected errNotImplemented, got %v", err)
+	if !errors.Is(err, errCommandFailed) {
+		t.Fatalf("expected errCommandFailed, got %v", err)
 	}
-	if strings.TrimSpace(stderr) != "not yet implemented" {
-		t.Fatalf("expected stderr to be 'not yet implemented', got %q", strings.TrimSpace(stderr))
+	if !strings.Contains(stderr, "upgrade failed") {
+		t.Fatalf("expected stderr to contain upgrade failure message, got %q", stderr)
 	}
 }
 

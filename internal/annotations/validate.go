@@ -100,6 +100,22 @@ func Validate(path string) ValidationResult {
 		return result
 	}
 
+	seenIDs := make(map[string]int, len(file.Annotations))
+	for i, annotation := range file.Annotations {
+		if firstSeenIndex, ok := seenIDs[annotation.ID]; ok {
+			result.Errors = append(result.Errors, ValidationError{
+				Field:   fmt.Sprintf("annotations[%d].id", i),
+				Message: fmt.Sprintf("duplicate annotation ID %q (first seen at annotations[%d])", annotation.ID, firstSeenIndex),
+			})
+			continue
+		}
+
+		seenIDs[annotation.ID] = i
+	}
+	if len(result.Errors) > 0 {
+		return result
+	}
+
 	imagePath := ResolveImagePath(path, file.Image)
 	actualWidth, actualHeight, err := ImageDimensions(imagePath)
 	if err != nil {

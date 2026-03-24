@@ -63,6 +63,155 @@ func TestValidateValidFileHasNoIssues(t *testing.T) {
 	}
 }
 
+func TestValidateDuplicateIDsFails(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 16, 12); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:  "photo.png",
+		Width:  16,
+		Height: 12,
+		Annotations: []Annotation{
+			{ID: "dup01", X: 2, Y: 3, Comment: "first"},
+			{ID: "dup01", X: 6, Y: 7, Comment: "second"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if !hasIssue(result.Errors, "annotations[1].id", `duplicate annotation ID "dup01"`) {
+		t.Fatalf("expected duplicate id error, got %#v", result.Errors)
+	}
+	if !hasIssue(result.Errors, "annotations[1].id", "first seen at annotations[0]") {
+		t.Fatalf("expected duplicate id error to reference first index, got %#v", result.Errors)
+	}
+}
+
+func TestValidateMultipleDuplicateGroups(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 16, 12); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:  "photo.png",
+		Width:  16,
+		Height: 12,
+		Annotations: []Annotation{
+			{ID: "a1b2c3", X: 1, Y: 1, Comment: "one"},
+			{ID: "a1b2c3", X: 2, Y: 2, Comment: "two"},
+			{ID: "deadbeef", X: 3, Y: 3, Comment: "three"},
+			{ID: "deadbeef", X: 4, Y: 4, Comment: "four"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if len(result.Errors) != 2 {
+		t.Fatalf("expected two duplicate id errors, got %#v", result.Errors)
+	}
+	if !hasIssue(result.Errors, "annotations[1].id", `duplicate annotation ID "a1b2c3"`) {
+		t.Fatalf("expected first duplicate id error, got %#v", result.Errors)
+	}
+	if !hasIssue(result.Errors, "annotations[3].id", `duplicate annotation ID "deadbeef"`) {
+		t.Fatalf("expected second duplicate id error, got %#v", result.Errors)
+	}
+}
+
+func TestValidateMixedUUIDAndShortIDsPasses(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 16, 12); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:  "photo.png",
+		Width:  16,
+		Height: 12,
+		Annotations: []Annotation{
+			{ID: "550e8400-e29b-41d4-a716-446655440000", X: 3, Y: 4, Comment: "legacy id"},
+			{ID: "a1b2c3", X: 5, Y: 6, Comment: "short id"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if len(result.Errors) != 0 {
+		t.Fatalf("expected no errors, got %#v", result.Errors)
+	}
+}
+
+func TestValidateUniqueIDsPasses(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 16, 12); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:  "photo.png",
+		Width:  16,
+		Height: 12,
+		Annotations: []Annotation{
+			{ID: "000001", X: 1, Y: 2, Comment: "one"},
+			{ID: "000002", X: 3, Y: 4, Comment: "two"},
+			{ID: "000003", X: 5, Y: 6, Comment: "three"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if len(result.Errors) != 0 {
+		t.Fatalf("expected no errors, got %#v", result.Errors)
+	}
+}
+
+func TestValidateZeroAnnotationsPasses(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 16, 12); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:       "photo.png",
+		Width:       16,
+		Height:      12,
+		Annotations: []Annotation{},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if len(result.Errors) != 0 {
+		t.Fatalf("expected no errors, got %#v", result.Errors)
+	}
+}
+
 func TestValidateMissingRequiredFieldReportsSchemaError(t *testing.T) {
 	t.Parallel()
 

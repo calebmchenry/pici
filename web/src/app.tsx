@@ -7,6 +7,7 @@ import { StaleWarning } from "./components/StaleWarning";
 import { useAutoSave } from "./hooks/useAutoSave";
 import { useUndoRedo } from "./hooks/useUndoRedo";
 import { nudge } from "./lib/coordinates";
+import { generateShortId } from "./lib/ids";
 import { isEditableElement } from "./lib/isEditableElement";
 import { layoutCommentCards, type CardSize, type PositionedCard } from "./lib/commentLayout";
 import { getAnnotations, getMeta, getSession } from "./lib/api";
@@ -369,8 +370,10 @@ export function App() {
       }
 
       const currentAnnotations = annotationsRef.current;
+      const existingIds = new Set(currentAnnotations.map((annotation) => annotation.id));
+      Object.keys(exitingCards).forEach((id) => existingIds.add(id));
       const nextAnnotation: Annotation = {
-        id: crypto.randomUUID(),
+        id: generateShortId(existingIds),
         x,
         y,
         comment: ""
@@ -398,7 +401,14 @@ export function App() {
       setPendingPlacementId(nextAnnotation.id);
       queueLayoutTick();
     },
-    [canEdit, clearPendingCommentHistoryPush, pendingPlacementId, queueLayoutTick, setAnnotationsState]
+    [
+      canEdit,
+      clearPendingCommentHistoryPush,
+      exitingCards,
+      pendingPlacementId,
+      queueLayoutTick,
+      setAnnotationsState
+    ]
   );
 
   const handleCommentChange = useCallback(

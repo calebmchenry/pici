@@ -217,10 +217,13 @@ describe("App interactions", () => {
       value: vi.fn()
     });
 
-    let index = 0;
-    vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
-      index += 1;
-      return `generated-${index}`;
+    let counter = 0;
+    vi.spyOn(crypto, "getRandomValues").mockImplementation((array: Uint8Array) => {
+      counter += 1;
+      array[0] = (counter >> 16) & 0xff;
+      array[1] = (counter >> 8) & 0xff;
+      array[2] = counter & 0xff;
+      return array;
     });
   });
 
@@ -349,6 +352,9 @@ describe("App interactions", () => {
     const marker = await screen.findByLabelText("Annotation 1");
     expect(marker.style.left).toBe("70%");
     expect(marker.style.top).toBe("70%");
+
+    const card = document.querySelector<HTMLElement>("[data-annotation-id]");
+    expect(card?.dataset.annotationId).toMatch(/^[0-9a-f]{6}$/);
   });
 
   it("Escape deletes a pending annotation placement immediately", async () => {
@@ -375,14 +381,14 @@ describe("App interactions", () => {
 
     fireEvent.click(image, { clientX: 10, clientY: 10 });
     await screen.findByLabelText("Annotation 1");
-    expect(getCardByAnnotationId("generated-1")).toBeTruthy();
+    expect(getCardByAnnotationId("000001")).toBeTruthy();
 
     fireEvent.click(image, { clientX: 60, clientY: 60 });
 
     await waitFor(() => {
       expect(screen.getAllByLabelText(/Annotation /)).toHaveLength(1);
-      expect(document.querySelector('[data-annotation-id="generated-1"]')).toBeNull();
-      expect(document.querySelector('[data-annotation-id="generated-2"]')).toBeTruthy();
+      expect(document.querySelector('[data-annotation-id="000001"]')).toBeNull();
+      expect(document.querySelector('[data-annotation-id="000002"]')).toBeTruthy();
     });
   });
 
@@ -601,14 +607,14 @@ describe("App interactions", () => {
     setImageRect(image);
     fireEvent.click(image, { clientX: 45, clientY: 45 });
 
-    const enteredCard = getCardByAnnotationId("generated-1");
+    const enteredCard = getCardByAnnotationId("000001");
     expect(enteredCard.className).toContain("card-in");
     fireEvent.animationEnd(enteredCard, { animationName: "card-in" });
     await waitFor(() => {
-      expect(getCardByAnnotationId("generated-1").className).not.toContain("card-in");
+      expect(getCardByAnnotationId("000001").className).not.toContain("card-in");
     });
 
-    const deleteButton = getCardByAnnotationId("generated-1").querySelector<HTMLButtonElement>(
+    const deleteButton = getCardByAnnotationId("000001").querySelector<HTMLButtonElement>(
       ".comment-delete"
     );
     if (!deleteButton) {
@@ -616,12 +622,12 @@ describe("App interactions", () => {
     }
 
     fireEvent.click(deleteButton);
-    const exitingCard = getCardByAnnotationId("generated-1");
+    const exitingCard = getCardByAnnotationId("000001");
     expect(exitingCard.className).toContain("card-out");
 
     fireEvent.animationEnd(exitingCard, { animationName: "card-out" });
     await waitFor(() => {
-      expect(document.querySelector('[data-annotation-id="generated-1"]')).toBeNull();
+      expect(document.querySelector('[data-annotation-id="000001"]')).toBeNull();
     });
   });
 

@@ -43,4 +43,4 @@ Unimplemented features from [INTENT.md](./INTENT.md).
 
 ## Release & Distribution
 
-- [ ] **GoReleaser CI** — Cross-platform binaries built and published to GitHub on version tags.
+- [x] **GoReleaser CI** — Cross-platform binaries built and published to GitHub on version tags.

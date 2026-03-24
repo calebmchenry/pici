@@ -4,6 +4,8 @@ project_name: pici
 
 before:
   hooks:
+    - mkdir -p internal/schema
+    - cp pici.schema.json internal/schema/pici.schema.json
     - npm ci --prefix web
     - npm run --prefix web build
 

@@ -4,9 +4,6 @@
 # Nectar
 .nectar/
 
-# Sprint drafts
-docs/drafts/
-
 # Go build artifacts
 /pici
 *.exe

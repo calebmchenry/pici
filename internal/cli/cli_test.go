@@ -3,6 +3,11 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -60,20 +65,32 @@ func TestStubCommandsReturnErrorAndPrintMessage(t *testing.T) {
 	}
 }
 
-func TestAnnotateParsesFlagsAndDefaults(t *testing.T) {
+func TestAnnotateResolvesTargetAndParsesFlags(t *testing.T) {
 	originalStartServer := startServer
 	t.Cleanup(func() {
 		startServer = originalStartServer
 	})
 
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write test image: %v", err)
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		t.Fatalf("resolve absolute image path: %v", err)
+	}
+
 	var gotPort int
-	startServer = func(port int) error {
+	var gotTarget string
+	startServer = func(port int, target string) error {
 		gotPort = port
+		gotTarget = target
 		return nil
 	}
 
 	cmd := NewRootCommand()
-	stdout, stderr, err := executeCommand(cmd, "annotate", "--port", "9090", "--out", "./out", "./images")
+	stdout, stderr, err := executeCommand(cmd, "annotate", "--port", "9090", "--out", "./out", target)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -81,35 +98,96 @@ func TestAnnotateParsesFlagsAndDefaults(t *testing.T) {
 	if gotPort != 9090 {
 		t.Fatalf("expected port 9090, got %d", gotPort)
 	}
+	if gotTarget != absTarget {
+		t.Fatalf("expected target %q, got %q", absTarget, gotTarget)
+	}
 
 	if !strings.Contains(stdout, "http://localhost:9090") {
 		t.Fatalf("expected annotate output to include localhost URL, got %q", stdout)
 	}
 
-	if !strings.Contains(stdout, "for ./images") {
-		t.Fatalf("expected annotate output to include explicit target, got %q", stdout)
+	if !strings.Contains(stdout, absTarget) {
+		t.Fatalf("expected annotate output to include resolved target path, got %q", stdout)
 	}
 
 	if strings.TrimSpace(stderr) != "" {
 		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
 	}
+}
 
-	gotPort = 0
+func TestAnnotateRejectsInvalidTargetPath(t *testing.T) {
+	originalStartServer := startServer
+	t.Cleanup(func() {
+		startServer = originalStartServer
+	})
+
+	startServer = func(_ int, _ string) error {
+		t.Fatal("startServer should not be called for invalid inputs")
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, _, err := executeCommand(cmd, "annotate")
+	if err == nil {
+		t.Fatal("expected error for missing image argument")
+	}
+	if !strings.Contains(err.Error(), "accepts 1 arg") {
+		t.Fatalf("expected exact arg error, got %v", err)
+	}
+
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.png")
 	cmd = NewRootCommand()
-	stdout, stderr, err = executeCommand(cmd, "annotate")
+	_, _, err = executeCommand(cmd, "annotate", missing)
+	if err == nil {
+		t.Fatal("expected missing file error")
+	}
+	if !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("expected missing file message, got %v", err)
+	}
+
+	subdir := filepath.Join(dir, "images")
+	if err := os.Mkdir(subdir, 0o755); err != nil {
+		t.Fatalf("create test directory: %v", err)
+	}
+
+	cmd = NewRootCommand()
+	_, _, err = executeCommand(cmd, "annotate", subdir)
+	if err == nil {
+		t.Fatal("expected directory target error")
+	}
+	if !strings.Contains(err.Error(), "got directory") {
+		t.Fatalf("expected directory error, got %v", err)
+	}
+
+	textPath := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(textPath, []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write text file: %v", err)
+	}
+
+	cmd = NewRootCommand()
+	_, _, err = executeCommand(cmd, "annotate", textPath)
+	if err == nil {
+		t.Fatal("expected unsupported file extension error")
+	}
+	if !strings.Contains(err.Error(), "unsupported image type") {
+		t.Fatalf("expected unsupported image error, got %v", err)
+	}
+}
+
+func writeCLIImage(path string) error {
+	file, err := os.Create(path)
 	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
+		return err
+	}
+	defer file.Close()
+
+	img := image.NewRGBA(image.Rect(0, 0, 8, 6))
+	for y := 0; y < 6; y++ {
+		for x := 0; x < 8; x++ {
+			img.Set(x, y, color.RGBA{R: 200, G: 120, B: 80, A: 255})
+		}
 	}
 
-	if gotPort != 8080 {
-		t.Fatalf("expected default port 8080, got %d", gotPort)
-	}
-
-	if !strings.Contains(stdout, "for .") {
-		t.Fatalf("expected default target '.', got %q", stdout)
-	}
-
-	if strings.TrimSpace(stderr) != "" {
-		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
-	}
+	return png.Encode(file, img)
 }

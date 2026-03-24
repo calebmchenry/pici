@@ -2,28 +2,86 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/calebmchenry/pici/internal/annotations"
 	"github.com/calebmchenry/pici/web"
 )
 
+type SessionOptions struct {
+	Mode    string
+	RootDir string
+	Target  string
+	Images  []string
+	OutDir  string
+}
+
+type handlerSession struct {
+	options          SessionOptions
+	rootRealPath     string
+	initialImagePath string
+}
+
 var listenAndServe = func(server *http.Server) error {
 	return server.ListenAndServe()
 }
 
-func Handler(target string) (http.Handler, error) {
+func Handler(options SessionOptions) (http.Handler, error) {
+	session, err := newHandlerSession(options)
+	if err != nil {
+		return nil, err
+	}
+
 	distFS, err := fs.Sub(web.DistFS, "dist")
 	if err != nil {
 		return nil, fmt.Errorf("failed to access embedded dist assets: %w", err)
 	}
 
-	annotationPath := annotations.AnnotationPath(target)
 	staticHandler := http.FileServer(http.FS(distFS))
 	mux := http.NewServeMux()
+
+	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/session" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			writeMethodNotAllowed(w, r.Method, http.MethodGet)
+			return
+		}
+
+		type fileEntry struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+		}
+		type sessionResponse struct {
+			Mode         string      `json:"mode"`
+			InitialImage string      `json:"initialImage"`
+			Files        []fileEntry `json:"files,omitempty"`
+		}
+
+		response := sessionResponse{
+			Mode:         session.options.Mode,
+			InitialImage: session.initialImagePath,
+		}
+		if response.Mode == "directory" {
+			response.Files = make([]fileEntry, 0, len(session.options.Images))
+			for _, path := range session.options.Images {
+				response.Files = append(response.Files, fileEntry{
+					Name: filepath.Base(path),
+					Path: path,
+				})
+			}
+		}
+
+		writeJSON(w, http.StatusOK, response)
+	})
 
 	mux.HandleFunc("/api/image", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/image" {
@@ -34,7 +92,16 @@ func Handler(target string) (http.Handler, error) {
 			writeMethodNotAllowed(w, r.Method, http.MethodGet)
 			return
 		}
-		http.ServeFile(w, r, target)
+
+		imagePath, _, err := session.resolveImagePath(r.URL.Query().Get("path"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": err.Error(),
+			})
+			return
+		}
+
+		http.ServeFile(w, r, imagePath)
 	})
 
 	mux.HandleFunc("/api/meta", func(w http.ResponseWriter, r *http.Request) {
@@ -47,12 +114,21 @@ func Handler(target string) (http.Handler, error) {
 			return
 		}
 
-		width, height, err := annotations.ImageDimensions(target)
+		imagePath, relativePath, err := session.resolveImagePath(r.URL.Query().Get("path"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": err.Error(),
+			})
+			return
+		}
+
+		width, height, err := annotations.ImageDimensions(imagePath)
 		if err != nil {
 			writeServerError(w, fmt.Errorf("read image dimensions: %w", err))
 			return
 		}
 
+		annotationPath := annotations.OutputAnnotationPath(imagePath, session.options.OutDir)
 		loaded, err := annotations.Load(annotationPath)
 		if err != nil {
 			writeServerError(w, fmt.Errorf("load annotations: %w", err))
@@ -60,7 +136,7 @@ func Handler(target string) (http.Handler, error) {
 		}
 
 		writeJSON(w, http.StatusOK, map[string]any{
-			"image":        filepath.Base(target),
+			"image":        relativePath,
 			"width":        width,
 			"height":       height,
 			"storedWidth":  loaded.Width,
@@ -73,6 +149,16 @@ func Handler(target string) (http.Handler, error) {
 			http.NotFound(w, r)
 			return
 		}
+
+		imagePath, _, err := session.resolveImagePath(r.URL.Query().Get("path"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": err.Error(),
+			})
+			return
+		}
+		annotationPath := annotations.OutputAnnotationPath(imagePath, session.options.OutDir)
+
 		switch r.Method {
 		case http.MethodGet:
 			loaded, err := annotations.Load(annotationPath)
@@ -95,14 +181,14 @@ func Handler(target string) (http.Handler, error) {
 				return
 			}
 
-			width, height, err := annotations.ImageDimensions(target)
+			width, height, err := annotations.ImageDimensions(imagePath)
 			if err != nil {
 				writeServerError(w, fmt.Errorf("read image dimensions: %w", err))
 				return
 			}
 
 			file := &annotations.File{
-				Image:       annotations.RelativeImagePath(annotationPath, target),
+				Image:       annotations.RelativeImagePath(annotationPath, imagePath),
 				Width:       width,
 				Height:      height,
 				Annotations: payload.Annotations,
@@ -124,12 +210,12 @@ func Handler(target string) (http.Handler, error) {
 	return mux, nil
 }
 
-func Start(port int, target string) error {
+func Start(port int, options SessionOptions) error {
 	if port < 1 || port > 65535 {
 		return fmt.Errorf("invalid port %d", port)
 	}
 
-	h, err := Handler(target)
+	h, err := Handler(options)
 	if err != nil {
 		return err
 	}
@@ -141,6 +227,129 @@ func Start(port int, target string) error {
 	}
 
 	return listenAndServe(server)
+}
+
+func newHandlerSession(options SessionOptions) (*handlerSession, error) {
+	if options.Target == "" {
+		return nil, errors.New("session target is required")
+	}
+
+	targetAbs, err := filepath.Abs(options.Target)
+	if err != nil {
+		return nil, fmt.Errorf("resolve target path: %w", err)
+	}
+
+	rootDir := options.RootDir
+	if rootDir == "" {
+		rootDir = filepath.Dir(targetAbs)
+	}
+	rootAbs, err := filepath.Abs(rootDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve root path: %w", err)
+	}
+
+	rootRealPath, err := filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return nil, fmt.Errorf("resolve root symlink path: %w", err)
+	}
+	targetRealPath, err := filepath.EvalSymlinks(targetAbs)
+	if err != nil {
+		return nil, fmt.Errorf("resolve target symlink path: %w", err)
+	}
+	if !isWithinRoot(targetRealPath, rootRealPath) {
+		return nil, fmt.Errorf("target must be inside root directory: %s", targetAbs)
+	}
+
+	initialImagePath, err := filepath.Rel(rootAbs, targetAbs)
+	if err != nil {
+		return nil, fmt.Errorf("resolve initial image path: %w", err)
+	}
+	initialImagePath = filepath.ToSlash(initialImagePath)
+	if initialImagePath == "." {
+		initialImagePath = filepath.Base(targetAbs)
+	}
+
+	mode := options.Mode
+	if mode == "" {
+		mode = "file"
+	}
+
+	images := make([]string, 0, len(options.Images))
+	for _, image := range options.Images {
+		images = append(images, filepath.ToSlash(image))
+	}
+
+	return &handlerSession{
+		options: SessionOptions{
+			Mode:    mode,
+			RootDir: rootAbs,
+			Target:  targetAbs,
+			Images:  images,
+			OutDir:  options.OutDir,
+		},
+		rootRealPath:     rootRealPath,
+		initialImagePath: initialImagePath,
+	}, nil
+}
+
+func (session *handlerSession) resolveImagePath(rawPath string) (string, string, error) {
+	path := strings.TrimSpace(rawPath)
+	if path == "" {
+		path = session.initialImagePath
+	}
+	if filepath.IsAbs(filepath.FromSlash(path)) {
+		return "", "", errors.New("path must be relative")
+	}
+	if hasDotDotSegment(path) {
+		return "", "", errors.New("path must not contain '..' segments")
+	}
+
+	normalized := filepath.Clean(filepath.FromSlash(path))
+	if normalized == "." {
+		return "", "", errors.New("path must not be empty")
+	}
+	if !annotations.IsSupportedImageExtension(normalized) {
+		return "", "", errors.New("unsupported image extension")
+	}
+
+	resolvedAbsPath := filepath.Join(session.options.RootDir, normalized)
+	resolvedAbsPath, err := filepath.Abs(resolvedAbsPath)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve path: %w", err)
+	}
+	if !isWithinRoot(resolvedAbsPath, session.options.RootDir) {
+		return "", "", errors.New("path escapes root directory")
+	}
+
+	resolvedRealPath, err := filepath.EvalSymlinks(resolvedAbsPath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", "", fmt.Errorf("resolve path: %w", err)
+		}
+		return resolvedAbsPath, filepath.ToSlash(normalized), nil
+	}
+	if !isWithinRoot(resolvedRealPath, session.rootRealPath) {
+		return "", "", errors.New("path escapes root directory")
+	}
+
+	return resolvedRealPath, filepath.ToSlash(normalized), nil
+}
+
+func hasDotDotSegment(path string) bool {
+	normalized := strings.ReplaceAll(path, "\\", "/")
+	for _, segment := range strings.Split(normalized, "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func isWithinRoot(path string, root string) bool {
+	if path == root {
+		return true
+	}
+	return strings.HasPrefix(path, root+string(os.PathSeparator))
 }
 
 func writeMethodNotAllowed(w http.ResponseWriter, got string, _ ...string) {

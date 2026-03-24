@@ -1,9 +1,29 @@
 package annotations
 
-import "path/filepath"
+import (
+	"path/filepath"
+	"strings"
+)
 
 func AnnotationPath(imagePath string) string {
 	return imagePath + ".pici.json"
+}
+
+func OutputAnnotationPath(imagePath string, outDir string) string {
+	if outDir == "" {
+		return AnnotationPath(imagePath)
+	}
+
+	return filepath.Join(outDir, filepath.Base(imagePath)+".pici.json")
+}
+
+func IsSupportedImageExtension(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	default:
+		return false
+	}
 }
 
 func RelativeImagePath(jsonPath, imagePath string) string {

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ImageCanvas } from "./components/ImageCanvas";
 import { CommentCard } from "./components/CommentCard";
+import { DirectorySidebar } from "./components/DirectorySidebar";
 import { SaveIndicator } from "./components/SaveIndicator";
 import { StaleWarning } from "./components/StaleWarning";
 import { useAutoSave } from "./hooks/useAutoSave";
 import { nudge } from "./lib/coordinates";
 import { layoutCommentCards, type CardSize, type PositionedCard } from "./lib/commentLayout";
-import { getAnnotations, getMeta } from "./lib/api";
-import type { Annotation, Meta } from "./types";
+import { getAnnotations, getMeta, getSession } from "./lib/api";
+import type { Annotation, Meta, SessionInfo } from "./types";
 
 interface ImageBounds {
   width: number;
@@ -56,6 +57,8 @@ function readStackedLayout(): boolean {
 }
 
 export function App() {
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [selectedImagePath, setSelectedImagePath] = useState<string | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -78,20 +81,70 @@ export function App() {
   const cardElementByIdRef = useRef<Map<string, HTMLElement>>(new Map());
   const cardResizeObserverRef = useRef<ResizeObserver | null>(null);
   const layoutFrameRef = useRef<number | null>(null);
+  const loadRequestIdRef = useRef(0);
+
+  const resetPerImageState = useCallback(() => {
+    setMeta(null);
+    setAnnotations([]);
+    setSelectedAnnotationId(null);
+    setHoveredAnnotationId(null);
+    setPendingPlacementId(null);
+    setNewestAnnotationId(null);
+    setExitingCards({});
+    setEnteringCardIds({});
+    setCardLayout({});
+    setImageBounds({ width: 0, height: 0 });
+    setImageUnavailable(false);
+    setStaleDismissed(false);
+    setLoadError(null);
+    setDidLoadInitialData(false);
+    setLayoutTick((current) => current + 1);
+    cardSizeByIdRef.current = {};
+    cardElementByIdRef.current.clear();
+  }, []);
+
+  const loadImageData = useCallback(async (path: string) => {
+    const requestId = loadRequestIdRef.current + 1;
+    loadRequestIdRef.current = requestId;
+
+    try {
+      const [metaResponse, annotationsResponse] = await Promise.all([getMeta(path), getAnnotations(path)]);
+      if (loadRequestIdRef.current !== requestId) {
+        return;
+      }
+
+      setMeta(metaResponse);
+      setAnnotations(annotationsResponse.annotations);
+      setLoadError(null);
+    } catch (error) {
+      if (loadRequestIdRef.current !== requestId) {
+        return;
+      }
+
+      const message = error instanceof Error ? error.message : "Failed to load annotation data";
+      setLoadError(message);
+    } finally {
+      if (loadRequestIdRef.current === requestId) {
+        setDidLoadInitialData(true);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     let canceled = false;
 
-    const load = async () => {
+    const loadSessionData = async () => {
       try {
-        const [metaResponse, annotationsResponse] = await Promise.all([getMeta(), getAnnotations()]);
+        const sessionResponse = await getSession();
         if (canceled) {
           return;
         }
 
-        setMeta(metaResponse);
-        setAnnotations(annotationsResponse.annotations);
-        setLoadError(null);
+        const initialPath = sessionResponse.initialImage;
+        setSession(sessionResponse);
+        resetPerImageState();
+        setSelectedImagePath(initialPath);
+        await loadImageData(initialPath);
       } catch (error) {
         if (canceled) {
           return;
@@ -99,18 +152,16 @@ export function App() {
 
         const message = error instanceof Error ? error.message : "Failed to load annotation data";
         setLoadError(message);
-      } finally {
-        if (!canceled) {
-          setDidLoadInitialData(true);
-        }
+        setDidLoadInitialData(true);
       }
     };
 
-    load();
+    void loadSessionData();
     return () => {
       canceled = true;
+      loadRequestIdRef.current += 1;
     };
-  }, []);
+  }, [loadImageData, resetPerImageState]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -194,8 +245,25 @@ export function App() {
     };
   }, [queueLayoutTick]);
 
-  const canEdit = didLoadInitialData && loadError === null && !imageUnavailable;
-  const saveStatus = useAutoSave(annotations, { enabled: canEdit });
+  const handleImageSelect = useCallback(
+    (path: string) => {
+      if (path === selectedImagePath) {
+        return;
+      }
+
+      resetPerImageState();
+      setSelectedImagePath(path);
+      void loadImageData(path);
+    },
+    [loadImageData, resetPerImageState, selectedImagePath]
+  );
+
+  const canEdit = selectedImagePath !== null && didLoadInitialData && loadError === null && !imageUnavailable;
+  const saveStatus = useAutoSave(annotations, {
+    enabled: canEdit,
+    path: selectedImagePath,
+    resetKey: selectedImagePath
+  });
 
   const showStaleWarning = useMemo(() => {
     if (!meta || staleDismissed) {
@@ -493,12 +561,14 @@ export function App() {
     );
   });
 
-  return (
-    <main className="app-shell">
+  const imageSrc = selectedImagePath ? `/api/image?path=${encodeURIComponent(selectedImagePath)}` : "/api/image";
+
+  const shell = (
+    <>
       <header className="top-bar">
         <div>
           <h1>Pici Annotate</h1>
-          <p>{meta?.image ?? "Loading image..."}</p>
+          <p>{selectedImagePath ?? meta?.image ?? "Loading image..."}</p>
         </div>
         <div className="top-bar-actions">
           <button
@@ -551,6 +621,7 @@ export function App() {
       <section className="workspace">
         {meta ? (
           <ImageCanvas
+            imageSrc={imageSrc}
             annotations={annotations}
             naturalWidth={meta.width}
             naturalHeight={meta.height}
@@ -591,6 +662,17 @@ export function App() {
           <p>The source image could not be loaded. Editing is disabled.</p>
         </section>
       ) : null}
-    </main>
+    </>
   );
+
+  if (session?.mode === "directory") {
+    return (
+      <div className="app-layout">
+        <DirectorySidebar files={session.files ?? []} currentPath={selectedImagePath} onSelect={handleImageSelect} />
+        <main className="app-shell">{shell}</main>
+      </div>
+    );
+  }
+
+  return <main className="app-shell">{shell}</main>;
 }

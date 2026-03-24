@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"sort"
 
 	"github.com/calebmchenry/pici/internal/annotations"
 	"github.com/calebmchenry/pici/internal/server"
@@ -19,22 +19,28 @@ func newAnnotateCommand() *cobra.Command {
 	var outDir string
 
 	cmd := &cobra.Command{
-		Use:   "annotate <image>",
+		Use:   "annotate [file|dir]",
 		Short: "Open the local annotation web app",
-		Args:  cobra.ExactArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			target, err := resolveTargetImage(args[0])
+			target := "."
+			if len(args) == 1 {
+				target = args[0]
+			}
+
+			resolvedOutDir, err := resolveOutputDirectory(outDir)
 			if err != nil {
 				return err
 			}
 
-			// Target path and outDir are accepted and parsed in this sprint,
-			// while annotation file logic is implemented in later sprints.
-			_ = outDir
+			options, err := resolveSessionOptions(target, resolvedOutDir)
+			if err != nil {
+				return err
+			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "Serving annotate UI for %s at http://localhost:%d\n", target, port)
+			fmt.Fprintf(cmd.OutOrStdout(), "Serving annotate UI for %s at http://localhost:%d\n", options.Target, port)
 
-			if err := startServer(port, target); err != nil {
+			if err := startServer(port, options); err != nil {
 				return fmt.Errorf("failed to start annotate server on localhost:%d: %w", port, err)
 			}
 
@@ -48,37 +54,115 @@ func newAnnotateCommand() *cobra.Command {
 	return cmd
 }
 
-func resolveTargetImage(target string) (string, error) {
+func resolveSessionOptions(target string, outDir string) (server.SessionOptions, error) {
 	absTarget, err := filepath.Abs(target)
 	if err != nil {
-		return "", fmt.Errorf("resolve target path: %w", err)
+		return server.SessionOptions{}, fmt.Errorf("resolve target path: %w", err)
 	}
 
 	info, err := os.Stat(absTarget)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("target image does not exist: %s", absTarget)
+		return server.SessionOptions{}, fmt.Errorf("target does not exist: %s", absTarget)
 	}
 	if err != nil {
-		return "", fmt.Errorf("inspect target image: %w", err)
-	}
-	if info.IsDir() {
-		return "", fmt.Errorf("target must be an image file, got directory: %s", absTarget)
-	}
-	if !isSupportedImageExtension(absTarget) {
-		return "", fmt.Errorf("unsupported image type for %s (supported: .png, .jpg, .jpeg, .gif, .webp)", absTarget)
-	}
-	if _, _, err := annotations.ImageDimensions(absTarget); err != nil {
-		return "", fmt.Errorf("failed to read image %s: %w", absTarget, err)
+		return server.SessionOptions{}, fmt.Errorf("inspect target: %w", err)
 	}
 
-	return absTarget, nil
+	if info.IsDir() {
+		return resolveDirectoryOptions(absTarget, outDir)
+	}
+
+	return resolveFileOptions(absTarget, outDir)
 }
 
-func isSupportedImageExtension(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-		return true
-	default:
-		return false
+func resolveFileOptions(target string, outDir string) (server.SessionOptions, error) {
+	if !annotations.IsSupportedImageExtension(target) {
+		return server.SessionOptions{}, fmt.Errorf(
+			"unsupported image type for %s (supported: .png, .jpg, .jpeg, .gif, .webp)",
+			target,
+		)
 	}
+	if _, _, err := annotations.ImageDimensions(target); err != nil {
+		return server.SessionOptions{}, fmt.Errorf("failed to read image %s: %w", target, err)
+	}
+
+	return server.SessionOptions{
+		Mode:    "file",
+		RootDir: filepath.Dir(target),
+		Target:  target,
+		OutDir:  outDir,
+	}, nil
+}
+
+func resolveDirectoryOptions(rootDir string, outDir string) (server.SessionOptions, error) {
+	images, err := discoverDirectoryImages(rootDir)
+	if err != nil {
+		return server.SessionOptions{}, err
+	}
+	if len(images) == 0 {
+		return server.SessionOptions{}, fmt.Errorf(
+			"no supported images found in directory %s (supported: .png, .jpg, .jpeg, .gif, .webp)",
+			rootDir,
+		)
+	}
+
+	target := filepath.Join(rootDir, filepath.FromSlash(images[0]))
+	return server.SessionOptions{
+		Mode:    "directory",
+		RootDir: rootDir,
+		Target:  target,
+		Images:  images,
+		OutDir:  outDir,
+	}, nil
+}
+
+func discoverDirectoryImages(rootDir string) ([]string, error) {
+	entries, err := os.ReadDir(rootDir)
+	if err != nil {
+		return nil, fmt.Errorf("read target directory: %w", err)
+	}
+
+	images := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		path := filepath.Join(rootDir, entry.Name())
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("inspect directory entry %s: %w", path, err)
+		}
+		if info.IsDir() {
+			continue
+		}
+		if !annotations.IsSupportedImageExtension(entry.Name()) {
+			continue
+		}
+
+		images = append(images, filepath.ToSlash(entry.Name()))
+	}
+
+	sort.Strings(images)
+	return images, nil
+}
+
+func resolveOutputDirectory(outDir string) (string, error) {
+	if outDir == "" {
+		return "", nil
+	}
+
+	absOutDir, err := filepath.Abs(outDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve out directory: %w", err)
+	}
+
+	info, err := os.Stat(absOutDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("out directory does not exist: %s", absOutDir)
+	}
+	if err != nil {
+		return "", fmt.Errorf("inspect out directory: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("out path must be a directory: %s", absOutDir)
+	}
+
+	return absOutDir, nil
 }

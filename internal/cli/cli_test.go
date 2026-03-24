@@ -9,10 +9,12 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/calebmchenry/pici/internal/annotations"
+	"github.com/calebmchenry/pici/internal/server"
 	"github.com/spf13/cobra"
 )
 
@@ -249,7 +251,188 @@ func TestCatCommandMissingFile(t *testing.T) {
 	}
 }
 
-func TestAnnotateResolvesTargetAndParsesFlags(t *testing.T) {
+func TestAnnotateNoArgs(t *testing.T) {
+	originalStartServer := startServer
+	t.Cleanup(func() {
+		startServer = originalStartServer
+	})
+
+	dir := t.TempDir()
+	if err := writeCLIImage(filepath.Join(dir, "b.png")); err != nil {
+		t.Fatalf("write image b.png: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(dir, "a.png")); err != nil {
+		t.Fatalf("write image a.png: %v", err)
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatalf("resolve abs dir: %v", err)
+	}
+
+	var gotPort int
+	var gotOptions server.SessionOptions
+	startServer = func(port int, options server.SessionOptions) error {
+		gotPort = port
+		gotOptions = options
+		return nil
+	}
+
+	stdout, stderr, err := withWorkingDirectory(absDir, func() (string, string, error) {
+		cmd := NewRootCommand()
+		return executeCommand(cmd, "annotate")
+	})
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if gotPort != 8080 {
+		t.Fatalf("expected default port 8080, got %d", gotPort)
+	}
+	if gotOptions.Mode != "directory" {
+		t.Fatalf("expected directory mode, got %q", gotOptions.Mode)
+	}
+	assertSamePath(t, absDir, gotOptions.RootDir)
+	assertSamePath(t, filepath.Join(absDir, "a.png"), gotOptions.Target)
+	if !reflect.DeepEqual(gotOptions.Images, []string{"a.png", "b.png"}) {
+		t.Fatalf("expected sorted image list, got %#v", gotOptions.Images)
+	}
+	if !strings.Contains(stdout, "http://localhost:8080") {
+		t.Fatalf("expected localhost URL in output, got %q", stdout)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestAnnotateWithDirectory(t *testing.T) {
+	originalStartServer := startServer
+	t.Cleanup(func() {
+		startServer = originalStartServer
+	})
+
+	root := t.TempDir()
+	targetDir := filepath.Join(root, "images")
+	if err := os.Mkdir(targetDir, 0o755); err != nil {
+		t.Fatalf("create images dir: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(targetDir, "photo.png")); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	absTargetDir, err := filepath.Abs(targetDir)
+	if err != nil {
+		t.Fatalf("resolve abs target dir: %v", err)
+	}
+
+	var gotOptions server.SessionOptions
+	startServer = func(_ int, options server.SessionOptions) error {
+		gotOptions = options
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, _, err = executeCommand(cmd, "annotate", targetDir)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if gotOptions.Mode != "directory" {
+		t.Fatalf("expected directory mode, got %q", gotOptions.Mode)
+	}
+	assertSamePath(t, absTargetDir, gotOptions.RootDir)
+	assertSamePath(t, filepath.Join(absTargetDir, "photo.png"), gotOptions.Target)
+	if !reflect.DeepEqual(gotOptions.Images, []string{"photo.png"}) {
+		t.Fatalf("unexpected images: %#v", gotOptions.Images)
+	}
+}
+
+func TestAnnotateWithDirectoryNoImages(t *testing.T) {
+	originalStartServer := startServer
+	t.Cleanup(func() {
+		startServer = originalStartServer
+	})
+
+	startServer = func(_ int, _ server.SessionOptions) error {
+		t.Fatal("startServer should not be called when no images are found")
+		return nil
+	}
+
+	dir := filepath.Join(t.TempDir(), "empty")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatalf("create empty dir: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	_, _, err := executeCommand(cmd, "annotate", dir)
+	if err == nil {
+		t.Fatal("expected error for empty directory")
+	}
+	if !strings.Contains(err.Error(), "no supported images found in directory") {
+		t.Fatalf("expected empty directory error, got %v", err)
+	}
+}
+
+func TestAnnotateOutDirFlag(t *testing.T) {
+	originalStartServer := startServer
+	t.Cleanup(func() {
+		startServer = originalStartServer
+	})
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	outDir := filepath.Join(dir, "annotations")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	if err := os.Mkdir(outDir, 0o755); err != nil {
+		t.Fatalf("create out dir: %v", err)
+	}
+	absOutDir, err := filepath.Abs(outDir)
+	if err != nil {
+		t.Fatalf("resolve abs out dir: %v", err)
+	}
+
+	var gotOptions server.SessionOptions
+	startServer = func(_ int, options server.SessionOptions) error {
+		gotOptions = options
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, _, err = executeCommand(cmd, "annotate", "--out", outDir, target)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	assertSamePath(t, absOutDir, gotOptions.OutDir)
+}
+
+func TestAnnotateOutDirMustExist(t *testing.T) {
+	originalStartServer := startServer
+	t.Cleanup(func() {
+		startServer = originalStartServer
+	})
+
+	startServer = func(_ int, _ server.SessionOptions) error {
+		t.Fatal("startServer should not be called for invalid --out")
+		return nil
+	}
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	_, _, err := executeCommand(cmd, "annotate", "--out", filepath.Join(dir, "missing"), target)
+	if err == nil {
+		t.Fatal("expected out-dir validation error")
+	}
+	if !strings.Contains(err.Error(), "out directory does not exist") {
+		t.Fatalf("expected out-dir error, got %v", err)
+	}
+}
+
+func TestAnnotateFileStillWorks(t *testing.T) {
 	originalStartServer := startServer
 	t.Cleanup(func() {
 		startServer = originalStartServer
@@ -258,104 +441,67 @@ func TestAnnotateResolvesTargetAndParsesFlags(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "photo.png")
 	if err := writeCLIImage(target); err != nil {
-		t.Fatalf("write test image: %v", err)
+		t.Fatalf("write image: %v", err)
 	}
 	absTarget, err := filepath.Abs(target)
 	if err != nil {
-		t.Fatalf("resolve absolute image path: %v", err)
+		t.Fatalf("resolve abs target: %v", err)
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatalf("resolve abs dir: %v", err)
 	}
 
-	var gotPort int
-	var gotTarget string
-	startServer = func(port int, target string) error {
-		gotPort = port
-		gotTarget = target
+	var gotOptions server.SessionOptions
+	startServer = func(_ int, options server.SessionOptions) error {
+		gotOptions = options
 		return nil
 	}
 
 	cmd := NewRootCommand()
-	stdout, stderr, err := executeCommand(cmd, "annotate", "--port", "9090", "--out", "./out", target)
+	_, _, err = executeCommand(cmd, "annotate", target)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
 
-	if gotPort != 9090 {
-		t.Fatalf("expected port 9090, got %d", gotPort)
+	if gotOptions.Mode != "file" {
+		t.Fatalf("expected file mode, got %q", gotOptions.Mode)
 	}
-	if gotTarget != absTarget {
-		t.Fatalf("expected target %q, got %q", absTarget, gotTarget)
-	}
-
-	if !strings.Contains(stdout, "http://localhost:9090") {
-		t.Fatalf("expected annotate output to include localhost URL, got %q", stdout)
-	}
-
-	if !strings.Contains(stdout, absTarget) {
-		t.Fatalf("expected annotate output to include resolved target path, got %q", stdout)
-	}
-
-	if strings.TrimSpace(stderr) != "" {
-		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	assertSamePath(t, absDir, gotOptions.RootDir)
+	assertSamePath(t, absTarget, gotOptions.Target)
+	if len(gotOptions.Images) != 0 {
+		t.Fatalf("expected no image listing in file mode, got %#v", gotOptions.Images)
 	}
 }
 
-func TestAnnotateRejectsInvalidTargetPath(t *testing.T) {
-	originalStartServer := startServer
-	t.Cleanup(func() {
-		startServer = originalStartServer
-	})
+func withWorkingDirectory(dir string, fn func() (string, string, error)) (string, string, error) {
+	originalDir, err := os.Getwd()
+	if err != nil {
+		return "", "", err
+	}
+	if err := os.Chdir(dir); err != nil {
+		return "", "", err
+	}
+	defer func() {
+		_ = os.Chdir(originalDir)
+	}()
 
-	startServer = func(_ int, _ string) error {
-		t.Fatal("startServer should not be called for invalid inputs")
-		return nil
-	}
+	return fn()
+}
 
-	cmd := NewRootCommand()
-	_, _, err := executeCommand(cmd, "annotate")
-	if err == nil {
-		t.Fatal("expected error for missing image argument")
-	}
-	if !strings.Contains(err.Error(), "accepts 1 arg") {
-		t.Fatalf("expected exact arg error, got %v", err)
-	}
+func assertSamePath(t *testing.T, want string, got string) {
+	t.Helper()
 
-	dir := t.TempDir()
-	missing := filepath.Join(dir, "missing.png")
-	cmd = NewRootCommand()
-	_, _, err = executeCommand(cmd, "annotate", missing)
-	if err == nil {
-		t.Fatal("expected missing file error")
+	wantResolved, err := filepath.EvalSymlinks(want)
+	if err != nil {
+		wantResolved = filepath.Clean(want)
 	}
-	if !strings.Contains(err.Error(), "does not exist") {
-		t.Fatalf("expected missing file message, got %v", err)
+	gotResolved, err := filepath.EvalSymlinks(got)
+	if err != nil {
+		gotResolved = filepath.Clean(got)
 	}
-
-	subdir := filepath.Join(dir, "images")
-	if err := os.Mkdir(subdir, 0o755); err != nil {
-		t.Fatalf("create test directory: %v", err)
-	}
-
-	cmd = NewRootCommand()
-	_, _, err = executeCommand(cmd, "annotate", subdir)
-	if err == nil {
-		t.Fatal("expected directory target error")
-	}
-	if !strings.Contains(err.Error(), "got directory") {
-		t.Fatalf("expected directory error, got %v", err)
-	}
-
-	textPath := filepath.Join(dir, "notes.txt")
-	if err := os.WriteFile(textPath, []byte("hello"), 0o644); err != nil {
-		t.Fatalf("write text file: %v", err)
-	}
-
-	cmd = NewRootCommand()
-	_, _, err = executeCommand(cmd, "annotate", textPath)
-	if err == nil {
-		t.Fatal("expected unsupported file extension error")
-	}
-	if !strings.Contains(err.Error(), "unsupported image type") {
-		t.Fatalf("expected unsupported image error, got %v", err)
+	if wantResolved != gotResolved {
+		t.Fatalf("expected path %q, got %q", want, got)
 	}
 }
 

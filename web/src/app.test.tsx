@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./app";
-import type { Annotation, Meta } from "./types";
+import type { Annotation, Meta, SessionInfo } from "./types";
 
 const DEFAULT_META: Meta = {
   image: "sample.png",
@@ -17,9 +17,17 @@ class ResizeObserverMock {
   disconnect = vi.fn();
 }
 
+const DEFAULT_SESSION: SessionInfo = {
+  mode: "file",
+  initialImage: "sample.png"
+};
+
 interface RenderOptions {
   annotations?: Annotation[];
   meta?: Meta;
+  session?: SessionInfo;
+  annotationsByPath?: Record<string, Annotation[]>;
+  metaByPath?: Record<string, Meta>;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -32,29 +40,47 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function setupFetch(options: RenderOptions = {}) {
-  const meta = options.meta ?? DEFAULT_META;
-  let annotations = options.annotations ?? [];
+  const session = options.session ?? DEFAULT_SESSION;
+
+  const metaByPath: Record<string, Meta> = { ...(options.metaByPath ?? {}) };
+  if (!metaByPath[session.initialImage]) {
+    metaByPath[session.initialImage] = options.meta ?? { ...DEFAULT_META, image: session.initialImage };
+  }
+
+  const annotationsByPath: Record<string, Annotation[]> = {};
+  for (const [path, values] of Object.entries(options.annotationsByPath ?? {})) {
+    annotationsByPath[path] = [...values];
+  }
+  if (!annotationsByPath[session.initialImage]) {
+    annotationsByPath[session.initialImage] = [...(options.annotations ?? [])];
+  }
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url =
+    const requestURL =
       typeof input === "string"
-        ? input
+        ? new URL(input, "http://localhost")
         : input instanceof URL
-          ? input.pathname
-          : new URL(input.url, "http://localhost").pathname;
+          ? input
+          : new URL(input.url, "http://localhost");
+    const url = requestURL.pathname;
+    const selectedPath = requestURL.searchParams.get("path") ?? session.initialImage;
     const method = init?.method ?? "GET";
 
+    if (url === "/api/session" && method === "GET") {
+      return jsonResponse(session);
+    }
+
     if (url === "/api/meta" && method === "GET") {
-      return jsonResponse(meta);
+      return jsonResponse(metaByPath[selectedPath] ?? { ...DEFAULT_META, image: selectedPath });
     }
 
     if (url === "/api/annotations" && method === "GET") {
-      return jsonResponse({ annotations });
+      return jsonResponse({ annotations: annotationsByPath[selectedPath] ?? [] });
     }
 
     if (url === "/api/annotations" && method === "PUT") {
       const payload = JSON.parse(String(init?.body ?? "{}")) as { annotations: Annotation[] };
-      annotations = payload.annotations;
+      annotationsByPath[selectedPath] = payload.annotations;
       return new Response(null, { status: 204 });
     }
 
@@ -107,7 +133,7 @@ function setupBrowserMocks() {
 async function renderApp(options: RenderOptions = {}) {
   const api = setupFetch(options);
   render(<App />);
-  await screen.findByText((options.meta ?? DEFAULT_META).image);
+  await screen.findByAltText("Target annotation");
   return api;
 }
 
@@ -499,5 +525,121 @@ describe("App interactions", () => {
     await waitFor(() => {
       expect(screen.queryByText("Click anywhere on the image to place your first marker.")).toBeNull();
     });
+  });
+
+  it("shows the directory sidebar in directory mode", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      }
+    });
+
+    expect(screen.getByLabelText("Directory images")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "alpha.png" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "bravo.png" })).toBeTruthy();
+  });
+
+  it("hides the directory sidebar in file mode", async () => {
+    await renderApp({
+      session: {
+        mode: "file",
+        initialImage: "sample.png"
+      }
+    });
+
+    expect(screen.queryByLabelText("Directory images")).toBeNull();
+  });
+
+  it("switching images resets state and reloads per-image data", async () => {
+    const { fetchMock } = await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      }
+    });
+
+    await screen.findByDisplayValue("Alpha note");
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+
+    await waitFor(() => {
+      expect(screen.queryByDisplayValue("Alpha note")).toBeNull();
+      expect(screen.getByText("Click anywhere on the image to place your first marker.")).toBeTruthy();
+    });
+
+    const requestedMetaPaths = fetchMock.mock.calls
+      .filter((call) => {
+        const input = call[0];
+        const url =
+          typeof input === "string"
+            ? new URL(input, "http://localhost")
+            : input instanceof URL
+              ? input
+              : new URL(input.url, "http://localhost");
+        const method = call[1]?.method ?? "GET";
+        return method === "GET" && url.pathname === "/api/meta";
+      })
+      .map((call) => {
+        const input = call[0];
+        const url =
+          typeof input === "string"
+            ? new URL(input, "http://localhost")
+            : input instanceof URL
+              ? input
+              : new URL(input.url, "http://localhost");
+        return url.searchParams.get("path");
+      });
+
+    expect(requestedMetaPaths).toContain("bravo.png");
+  });
+
+  it("switching images cancels pending autosave and avoids stale PUTs", async () => {
+    const { fetchMock } = await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      }
+    });
+
+    vi.useFakeTimers();
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Alpha note updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+    await vi.advanceTimersByTimeAsync(900);
+
+    const putCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(putCalls.length).toBe(0);
   });
 });

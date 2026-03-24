@@ -13,4 +13,15 @@ export interface Meta {
   storedHeight: number;
 }
 
+export interface FileEntry {
+  name: string;
+  path: string;
+}
+
+export interface SessionInfo {
+  mode: "file" | "directory";
+  initialImage: string;
+  files?: FileEntry[];
+}
+
 export type SaveStatus = "saved" | "saving" | "error";

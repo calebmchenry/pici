@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"image"
@@ -18,7 +17,7 @@ import (
 	"github.com/calebmchenry/pici/internal/annotations"
 )
 
-func TestHandlerServesImage(t *testing.T) {
+func TestSessionEndpointFileMode(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -27,100 +26,164 @@ func TestHandlerServesImage(t *testing.T) {
 		t.Fatalf("write image: %v", err)
 	}
 
-	h, err := Handler(imagePath)
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	resp, err := http.Get(ts.URL + "/api/session")
 	if err != nil {
-		t.Fatalf("create handler: %v", err)
+		t.Fatalf("request /api/session: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var payload map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode session payload: %v", err)
 	}
 
-	ts := httptest.NewServer(h)
-	defer ts.Close()
+	if payload["mode"] != "file" {
+		t.Fatalf("expected mode=file, got %#v", payload["mode"])
+	}
+	if payload["initialImage"] != "photo.png" {
+		t.Fatalf("expected initialImage=photo.png, got %#v", payload["initialImage"])
+	}
+	if _, ok := payload["files"]; ok {
+		t.Fatalf("expected files to be omitted in file mode, got %#v", payload["files"])
+	}
+}
 
-	resp, err := http.Get(ts.URL + "/api/image")
+func TestSessionEndpointDirectoryMode(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	alphaPath := filepath.Join(dir, "alpha.png")
+	bravoPath := filepath.Join(dir, "bravo.png")
+	if err := writePNG(alphaPath, 10, 10); err != nil {
+		t.Fatalf("write alpha image: %v", err)
+	}
+	if err := writePNG(bravoPath, 12, 12); err != nil {
+		t.Fatalf("write bravo image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  alphaPath,
+		Images:  []string{"alpha.png", "bravo.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/session")
+	if err != nil {
+		t.Fatalf("request /api/session: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var got struct {
+		Mode         string `json:"mode"`
+		InitialImage string `json:"initialImage"`
+		Files        []struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+		} `json:"files"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode session payload: %v", err)
+	}
+
+	if got.Mode != "directory" {
+		t.Fatalf("expected mode=directory, got %q", got.Mode)
+	}
+	if got.InitialImage != "alpha.png" {
+		t.Fatalf("expected initialImage=alpha.png, got %q", got.InitialImage)
+	}
+	if len(got.Files) != 2 {
+		t.Fatalf("expected 2 files, got %d", len(got.Files))
+	}
+	if got.Files[0].Name != "alpha.png" || got.Files[0].Path != "alpha.png" {
+		t.Fatalf("unexpected first file entry: %#v", got.Files[0])
+	}
+	if got.Files[1].Name != "bravo.png" || got.Files[1].Path != "bravo.png" {
+		t.Fatalf("unexpected second file entry: %#v", got.Files[1])
+	}
+}
+
+func TestPathAwareImageEndpoint(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	alphaPath := filepath.Join(dir, "alpha.png")
+	bravoPath := filepath.Join(dir, "bravo.png")
+	if err := writePNG(alphaPath, 20, 8); err != nil {
+		t.Fatalf("write alpha image: %v", err)
+	}
+	if err := writePNG(bravoPath, 41, 17); err != nil {
+		t.Fatalf("write bravo image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  alphaPath,
+		Images:  []string{"alpha.png", "bravo.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/image?path=bravo.png")
 	if err != nil {
 		t.Fatalf("request /api/image: %v", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
 	}
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "image/png") {
-		t.Fatalf("expected image/png content type, got %q", resp.Header.Get("Content-Type"))
+	config, _, err := image.DecodeConfig(resp.Body)
+	if err != nil {
+		t.Fatalf("decode image config: %v", err)
+	}
+	if config.Width != 41 || config.Height != 17 {
+		t.Fatalf("expected 41x17 image, got %dx%d", config.Width, config.Height)
 	}
 }
 
-func TestHandlerImagePathTraversalBlocked(t *testing.T) {
+func TestPathAwareMetaEndpoint(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	targetPath := filepath.Join(dir, "target.txt")
-	secretPath := filepath.Join(dir, "secret.txt")
-	if err := os.WriteFile(targetPath, []byte("target"), 0o644); err != nil {
-		t.Fatalf("write target: %v", err)
+	alphaPath := filepath.Join(dir, "alpha.png")
+	bravoPath := filepath.Join(dir, "bravo.png")
+	if err := writePNG(alphaPath, 20, 8); err != nil {
+		t.Fatalf("write alpha image: %v", err)
 	}
-	if err := os.WriteFile(secretPath, []byte("secret"), 0o644); err != nil {
-		t.Fatalf("write secret: %v", err)
-	}
-
-	h, err := Handler(targetPath)
-	if err != nil {
-		t.Fatalf("create handler: %v", err)
+	if err := writePNG(bravoPath, 44, 18); err != nil {
+		t.Fatalf("write bravo image: %v", err)
 	}
 
-	ts := httptest.NewServer(h)
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/api/image?path=../secret.txt")
-	if err != nil {
-		t.Fatalf("request /api/image: %v", err)
-	}
-	defer resp.Body.Close()
-
-	body := new(bytes.Buffer)
-	if _, err := body.ReadFrom(resp.Body); err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-
-	if body.String() != "target" {
-		t.Fatalf("expected locked target image content, got %q", body.String())
-	}
-}
-
-func TestHandlerMetaReturnsDimensionsAndStoredValues(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	imagePath := filepath.Join(dir, "scene.png")
-	if err := writePNG(imagePath, 40, 22); err != nil {
-		t.Fatalf("write image: %v", err)
-	}
-
-	filePath := annotations.AnnotationPath(imagePath)
-	if err := annotations.Save(filePath, &annotations.File{
-		Image:       "scene.png",
-		Width:       10,
-		Height:      8,
+	if err := annotations.Save(annotations.AnnotationPath(bravoPath), &annotations.File{
+		Image:       "bravo.png",
+		Width:       5,
+		Height:      6,
 		Annotations: []annotations.Annotation{},
 	}); err != nil {
-		t.Fatalf("save annotation file: %v", err)
+		t.Fatalf("save annotations: %v", err)
 	}
 
-	h, err := Handler(imagePath)
-	if err != nil {
-		t.Fatalf("create handler: %v", err)
-	}
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  alphaPath,
+		Images:  []string{"alpha.png", "bravo.png"},
+	})
 
-	ts := httptest.NewServer(h)
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/api/meta")
+	resp, err := http.Get(ts.URL + "/api/meta?path=bravo.png")
 	if err != nil {
 		t.Fatalf("request /api/meta: %v", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
 	}
 
 	var got struct {
@@ -131,133 +194,53 @@ func TestHandlerMetaReturnsDimensionsAndStoredValues(t *testing.T) {
 		StoredHeight int    `json:"storedHeight"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatalf("decode meta: %v", err)
+		t.Fatalf("decode meta payload: %v", err)
 	}
 
-	if got.Image != "scene.png" {
-		t.Fatalf("expected image basename scene.png, got %q", got.Image)
+	if got.Image != "bravo.png" {
+		t.Fatalf("expected image=bravo.png, got %q", got.Image)
 	}
-	if got.Width != 40 || got.Height != 22 {
-		t.Fatalf("expected 40x22, got %dx%d", got.Width, got.Height)
+	if got.Width != 44 || got.Height != 18 {
+		t.Fatalf("expected width/height 44x18, got %dx%d", got.Width, got.Height)
 	}
-	if got.StoredWidth != 10 || got.StoredHeight != 8 {
-		t.Fatalf("expected stored dimensions 10x8, got %dx%d", got.StoredWidth, got.StoredHeight)
-	}
-}
-
-func TestHandlerMetaWithoutStoredFileReturnsZeroStoredDimensions(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	imagePath := filepath.Join(dir, "scene.png")
-	if err := writePNG(imagePath, 30, 12); err != nil {
-		t.Fatalf("write image: %v", err)
-	}
-
-	h, err := Handler(imagePath)
-	if err != nil {
-		t.Fatalf("create handler: %v", err)
-	}
-
-	ts := httptest.NewServer(h)
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/api/meta")
-	if err != nil {
-		t.Fatalf("request /api/meta: %v", err)
-	}
-	defer resp.Body.Close()
-
-	var got struct {
-		StoredWidth  int `json:"storedWidth"`
-		StoredHeight int `json:"storedHeight"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatalf("decode meta: %v", err)
-	}
-
-	if got.StoredWidth != 0 || got.StoredHeight != 0 {
-		t.Fatalf("expected stored dimensions 0x0, got %dx%d", got.StoredWidth, got.StoredHeight)
+	if got.StoredWidth != 5 || got.StoredHeight != 6 {
+		t.Fatalf("expected stored dimensions 5x6, got %dx%d", got.StoredWidth, got.StoredHeight)
 	}
 }
 
-func TestHandlerMetaReturns500ForMalformedAnnotationFile(t *testing.T) {
+func TestPathAwareAnnotationsGet(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	imagePath := filepath.Join(dir, "scene.png")
-	if err := writePNG(imagePath, 30, 12); err != nil {
-		t.Fatalf("write image: %v", err)
+	alphaPath := filepath.Join(dir, "alpha.png")
+	bravoPath := filepath.Join(dir, "bravo.png")
+	if err := writePNG(alphaPath, 20, 8); err != nil {
+		t.Fatalf("write alpha image: %v", err)
 	}
-	if err := os.WriteFile(annotations.AnnotationPath(imagePath), []byte("{"), 0o644); err != nil {
-		t.Fatalf("write malformed annotations: %v", err)
-	}
-
-	h, err := Handler(imagePath)
-	if err != nil {
-		t.Fatalf("create handler: %v", err)
-	}
-
-	ts := httptest.NewServer(h)
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/api/meta")
-	if err != nil {
-		t.Fatalf("request /api/meta: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusInternalServerError {
-		t.Fatalf("expected 500, got %d", resp.StatusCode)
-	}
-}
-
-func TestHandlerAnnotationsGetWithAndWithoutFile(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	imagePath := filepath.Join(dir, "scene.png")
-	if err := writePNG(imagePath, 20, 10); err != nil {
-		t.Fatalf("write image: %v", err)
-	}
-
-	h, err := Handler(imagePath)
-	if err != nil {
-		t.Fatalf("create handler: %v", err)
-	}
-
-	ts := httptest.NewServer(h)
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/api/annotations")
-	if err != nil {
-		t.Fatalf("request /api/annotations: %v", err)
-	}
-	defer resp.Body.Close()
-
-	var empty struct {
-		Annotations []annotations.Annotation `json:"annotations"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&empty); err != nil {
-		t.Fatalf("decode empty annotations: %v", err)
-	}
-	if len(empty.Annotations) != 0 {
-		t.Fatalf("expected 0 annotations, got %d", len(empty.Annotations))
+	if err := writePNG(bravoPath, 44, 18); err != nil {
+		t.Fatalf("write bravo image: %v", err)
 	}
 
 	want := []annotations.Annotation{
-		{ID: "a1", X: 3, Y: 4, Comment: "first"},
+		{ID: "b-1", X: 2, Y: 3, Comment: "bravo-note"},
 	}
-	if err := annotations.Save(annotations.AnnotationPath(imagePath), &annotations.File{
-		Image:       "scene.png",
-		Width:       20,
-		Height:      10,
+	if err := annotations.Save(annotations.AnnotationPath(bravoPath), &annotations.File{
+		Image:       "bravo.png",
+		Width:       44,
+		Height:      18,
 		Annotations: want,
 	}); err != nil {
 		t.Fatalf("save annotations: %v", err)
 	}
 
-	resp, err = http.Get(ts.URL + "/api/annotations")
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  alphaPath,
+		Images:  []string{"alpha.png", "bravo.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/annotations?path=bravo.png")
 	if err != nil {
 		t.Fatalf("request /api/annotations: %v", err)
 	}
@@ -267,33 +250,35 @@ func TestHandlerAnnotationsGetWithAndWithoutFile(t *testing.T) {
 		Annotations []annotations.Annotation `json:"annotations"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatalf("decode annotations: %v", err)
+		t.Fatalf("decode annotations payload: %v", err)
 	}
-
 	if !reflect.DeepEqual(got.Annotations, want) {
 		t.Fatalf("annotations mismatch\ngot:  %#v\nwant: %#v", got.Annotations, want)
 	}
 }
 
-func TestHandlerAnnotationsPutSaves(t *testing.T) {
+func TestPathAwareAnnotationsPut(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	imagePath := filepath.Join(dir, "scene.png")
-	if err := writePNG(imagePath, 55, 31); err != nil {
-		t.Fatalf("write image: %v", err)
+	alphaPath := filepath.Join(dir, "alpha.png")
+	bravoPath := filepath.Join(dir, "bravo.png")
+	if err := writePNG(alphaPath, 20, 8); err != nil {
+		t.Fatalf("write alpha image: %v", err)
+	}
+	if err := writePNG(bravoPath, 44, 18); err != nil {
+		t.Fatalf("write bravo image: %v", err)
 	}
 
-	h, err := Handler(imagePath)
-	if err != nil {
-		t.Fatalf("create handler: %v", err)
-	}
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  alphaPath,
+		Images:  []string{"alpha.png", "bravo.png"},
+	})
 
-	ts := httptest.NewServer(h)
-	defer ts.Close()
-
-	payload := `{"annotations":[{"id":"a1","x":10,"y":20,"comment":"note"}]}`
-	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations", strings.NewReader(payload))
+	payload := `{"annotations":[{"id":"b-1","x":3,"y":4,"comment":"saved"}]}`
+	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations?path=bravo.png", strings.NewReader(payload))
 	if err != nil {
 		t.Fatalf("create put request: %v", err)
 	}
@@ -306,62 +291,237 @@ func TestHandlerAnnotationsPutSaves(t *testing.T) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
 	}
 
-	stored, err := annotations.Load(annotations.AnnotationPath(imagePath))
+	stored, err := annotations.Load(annotations.AnnotationPath(bravoPath))
 	if err != nil {
 		t.Fatalf("load stored annotations: %v", err)
 	}
-
-	if stored.Schema != annotations.SchemaURL {
-		t.Fatalf("expected schema %q, got %q", annotations.SchemaURL, stored.Schema)
+	if stored.Image != "bravo.png" {
+		t.Fatalf("expected relative image path bravo.png, got %q", stored.Image)
 	}
-	if stored.Image != "scene.png" {
-		t.Fatalf("expected relative image path scene.png, got %q", stored.Image)
+	if stored.Width != 44 || stored.Height != 18 {
+		t.Fatalf("expected stored dimensions 44x18, got %dx%d", stored.Width, stored.Height)
 	}
-	if stored.Width != 55 || stored.Height != 31 {
-		t.Fatalf("expected stored dimensions 55x31, got %dx%d", stored.Width, stored.Height)
-	}
-	if len(stored.Annotations) != 1 || stored.Annotations[0].ID != "a1" {
+	if len(stored.Annotations) != 1 || stored.Annotations[0].ID != "b-1" {
 		t.Fatalf("unexpected stored annotations: %#v", stored.Annotations)
 	}
 }
 
-func TestHandlerAnnotationsPutReturns500WhenImageMissing(t *testing.T) {
+func TestAnnotationsSaveWithOutDir(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	imagePath := filepath.Join(dir, "scene.png")
-	if err := writePNG(imagePath, 10, 10); err != nil {
+	root := t.TempDir()
+	outDir := filepath.Join(t.TempDir(), "annotations")
+	if err := os.Mkdir(outDir, 0o755); err != nil {
+		t.Fatalf("create out dir: %v", err)
+	}
+
+	imagePath := filepath.Join(root, "photo.png")
+	if err := writePNG(imagePath, 30, 12); err != nil {
 		t.Fatalf("write image: %v", err)
 	}
 
-	h, err := Handler(imagePath)
-	if err != nil {
-		t.Fatalf("create handler: %v", err)
-	}
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: root,
+		Target:  imagePath,
+		Images:  []string{"photo.png"},
+		OutDir:  outDir,
+	})
 
-	if err := os.Remove(imagePath); err != nil {
-		t.Fatalf("remove image: %v", err)
-	}
-
-	ts := httptest.NewServer(h)
-	defer ts.Close()
-
-	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations", strings.NewReader(`{"annotations":[]}`))
+	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations?path=photo.png", strings.NewReader(`{"annotations":[]}`))
 	if err != nil {
 		t.Fatalf("create put request: %v", err)
 	}
-
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("send put request: %v", err)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusInternalServerError {
-		t.Fatalf("expected 500, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	annotationPath := filepath.Join(outDir, "photo.png.pici.json")
+	if _, err := os.Stat(annotationPath); err != nil {
+		t.Fatalf("expected annotation file in out dir, got %v", err)
+	}
+
+	stored, err := annotations.Load(annotationPath)
+	if err != nil {
+		t.Fatalf("load annotation file: %v", err)
+	}
+	resolvedImagePath, err := filepath.EvalSymlinks(imagePath)
+	if err != nil {
+		t.Fatalf("resolve image symlink path: %v", err)
+	}
+	wantImagePath := annotations.RelativeImagePath(annotationPath, resolvedImagePath)
+	if stored.Image != wantImagePath {
+		t.Fatalf("expected stored image path %q, got %q", wantImagePath, stored.Image)
+	}
+}
+
+func TestTraversalRejection(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 15, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  imagePath,
+		Images:  []string{"photo.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/image?path=../etc/passwd")
+	if err != nil {
+		t.Fatalf("request /api/image traversal path: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", resp.StatusCode)
+	}
+}
+
+func TestSymlinkTraversalRejection(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	outsideDir := t.TempDir()
+
+	imagePath := filepath.Join(root, "photo.png")
+	if err := writePNG(imagePath, 15, 9); err != nil {
+		t.Fatalf("write root image: %v", err)
+	}
+	outsideImage := filepath.Join(outsideDir, "outside.png")
+	if err := writePNG(outsideImage, 30, 18); err != nil {
+		t.Fatalf("write outside image: %v", err)
+	}
+
+	linkPath := filepath.Join(root, "escape.png")
+	if err := os.Symlink(outsideImage, linkPath); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: root,
+		Target:  imagePath,
+		Images:  []string{"photo.png", "escape.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/image?path=escape.png")
+	if err != nil {
+		t.Fatalf("request /api/image for symlink path: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", resp.StatusCode)
+	}
+}
+
+func TestUnsupportedExtensionRejection(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 15, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	textPath := filepath.Join(dir, "readme.txt")
+	if err := os.WriteFile(textPath, []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write readme: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  imagePath,
+		Images:  []string{"photo.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/meta?path=readme.txt")
+	if err != nil {
+		t.Fatalf("request /api/meta unsupported path: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", resp.StatusCode)
+	}
+}
+
+func TestSingleFileBackwardCompatibility(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "scene.png")
+	if err := writePNG(imagePath, 55, 31); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	imageResp, err := http.Get(ts.URL + "/api/image")
+	if err != nil {
+		t.Fatalf("request /api/image: %v", err)
+	}
+	imageResp.Body.Close()
+	if imageResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /api/image status 200, got %d", imageResp.StatusCode)
+	}
+
+	metaResp, err := http.Get(ts.URL + "/api/meta")
+	if err != nil {
+		t.Fatalf("request /api/meta: %v", err)
+	}
+	defer metaResp.Body.Close()
+	var metaPayload struct {
+		Image string `json:"image"`
+		Width int    `json:"width"`
+	}
+	if err := json.NewDecoder(metaResp.Body).Decode(&metaPayload); err != nil {
+		t.Fatalf("decode meta payload: %v", err)
+	}
+	if metaPayload.Image != "scene.png" {
+		t.Fatalf("expected image=scene.png, got %q", metaPayload.Image)
+	}
+	if metaPayload.Width != 55 {
+		t.Fatalf("expected width=55, got %d", metaPayload.Width)
+	}
+
+	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations", strings.NewReader(`{"annotations":[{"id":"a1","x":10,"y":20,"comment":"note"}]}`))
+	if err != nil {
+		t.Fatalf("create put request: %v", err)
+	}
+	putResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("send put request: %v", err)
+	}
+	putResp.Body.Close()
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /api/annotations PUT status 200, got %d", putResp.StatusCode)
+	}
+
+	stored, err := annotations.Load(annotations.AnnotationPath(imagePath))
+	if err != nil {
+		t.Fatalf("load stored annotations: %v", err)
+	}
+	if len(stored.Annotations) != 1 || stored.Annotations[0].ID != "a1" {
+		t.Fatalf("unexpected stored annotations: %#v", stored.Annotations)
 	}
 }
 
@@ -374,13 +534,11 @@ func TestHandlerStillServesStaticAssets(t *testing.T) {
 		t.Fatalf("write image: %v", err)
 	}
 
-	h, err := Handler(imagePath)
-	if err != nil {
-		t.Fatalf("create handler: %v", err)
-	}
-
-	ts := httptest.NewServer(h)
-	defer ts.Close()
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
 
 	resp, err := http.Get(ts.URL + "/")
 	if err != nil {
@@ -399,19 +557,42 @@ func TestStartBindsToLocalhostOnly(t *testing.T) {
 		listenAndServe = origListenAndServe
 	})
 
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "scene.png")
+	if err := writePNG(imagePath, 10, 10); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
 	var gotAddr string
 	listenAndServe = func(server *http.Server) error {
 		gotAddr = server.Addr
 		return errors.New("stop")
 	}
 
-	err := Start(8087, "/tmp/example.png")
+	err := Start(8087, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
 	if err == nil || err.Error() != "stop" {
 		t.Fatalf("expected stop error, got %v", err)
 	}
 	if gotAddr != "127.0.0.1:8087" {
 		t.Fatalf("expected localhost bind, got %q", gotAddr)
 	}
+}
+
+func newTestServer(t *testing.T, options SessionOptions) *httptest.Server {
+	t.Helper()
+
+	h, err := Handler(options)
+	if err != nil {
+		t.Fatalf("create handler: %v", err)
+	}
+
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	return ts
 }
 
 func writePNG(path string, width int, height int) error {

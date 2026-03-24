@@ -64,6 +64,9 @@ func Save(path string, file *File) error {
 
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create annotation directory: %w", err)
+	}
 	tmp, err := os.CreateTemp(dir, base+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("create temp annotation file: %w", err)

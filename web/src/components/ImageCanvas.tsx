@@ -4,6 +4,7 @@ import { clickToImageCoords } from "../lib/coordinates";
 import type { Annotation } from "../types";
 
 interface ImageCanvasProps {
+  imageSrc: string;
   annotations: Annotation[];
   naturalWidth: number;
   naturalHeight: number;
@@ -104,7 +105,7 @@ export function ImageCanvas(props: ImageCanvasProps) {
           <img
             ref={imageRef}
             className="target-image"
-            src="/api/image"
+            src={props.imageSrc}
             alt="Target annotation"
             onClick={handleImageClick}
             onLoad={emitImageBounds}

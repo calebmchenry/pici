@@ -7,8 +7,8 @@ Unimplemented features from [INTENT.md](./INTENT.md).
 - [x] **`pici validate <file>`** — Validate a `.pici.json` file against the JSON Schema. Check that required properties exist, the referenced image resolves, and all annotation coordinates are within image bounds. Non-zero exit on failure for CI/hook use.
 - [x] **`pici cat <file>`** — Dump annotations to stdout in plain text for quick inspection or piping into AI agent prompts.
 - [x] **`pici upgrade`** — Self-upgrade to the latest binary from GitHub releases.
-- [ ] **`pici annotate` directory mode** — When given a directory, open with a sidebar tree view of images in that directory. Default to current directory when no arguments are given.
-- [ ] **`pici annotate --out <dir>`** — Save `.pici.json` files to a specified output directory instead of alongside the source image.
+- [x] **`pici annotate` directory mode** — When given a directory, open with a sidebar tree view of images in that directory. Default to current directory when no arguments are given.
+- [x] **`pici annotate --out <dir>`** — Save `.pici.json` files to a specified output directory instead of alongside the source image.
 
 ## Web App — Core
 
@@ -34,7 +34,7 @@ Unimplemented features from [INTENT.md](./INTENT.md).
 - [x] **Pulse animation** — Subtle pulse when a new marker is placed.
 - [x] **Smooth transitions** — Markers and cards animate in; overall feel of a lightweight design tool.
 - [x] **Card reflow** — Comment cards float near their marker but reflow to avoid overlap and off-screen clipping.
-- [ ] **Directory sidebar** — Slim left sidebar with image thumbnails and filenames when opened on a directory.
+- [x] **Directory sidebar** — Slim left sidebar with image thumbnails and filenames when opened on a directory.
 
 ## Schema & Data
 

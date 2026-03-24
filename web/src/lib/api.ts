@@ -1,4 +1,4 @@
-import type { Annotation, Meta } from "../types";
+import type { Annotation, Meta, SessionInfo } from "../types";
 
 interface ErrorPayload {
   error?: string;
@@ -25,18 +25,32 @@ async function readJSON<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
 
-export async function getMeta(): Promise<Meta> {
-  const response = await fetch("/api/meta");
+function withPath(endpoint: string, path?: string): string {
+  if (!path) {
+    return endpoint;
+  }
+
+  const query = new URLSearchParams({ path });
+  return `${endpoint}?${query.toString()}`;
+}
+
+export async function getSession(): Promise<SessionInfo> {
+  const response = await fetch("/api/session");
+  return readJSON<SessionInfo>(response);
+}
+
+export async function getMeta(path?: string): Promise<Meta> {
+  const response = await fetch(withPath("/api/meta", path));
   return readJSON<Meta>(response);
 }
 
-export async function getAnnotations(): Promise<AnnotationsResponse> {
-  const response = await fetch("/api/annotations");
+export async function getAnnotations(path?: string): Promise<AnnotationsResponse> {
+  const response = await fetch(withPath("/api/annotations", path));
   return readJSON<AnnotationsResponse>(response);
 }
 
-export async function putAnnotations(annotations: Annotation[]): Promise<void> {
-  const response = await fetch("/api/annotations", {
+export async function putAnnotations(annotations: Annotation[], path?: string): Promise<void> {
+  const response = await fetch(withPath("/api/annotations", path), {
     method: "PUT",
     headers: {
       "Content-Type": "application/json"

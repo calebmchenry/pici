@@ -165,6 +165,47 @@ func TestAnnotationPath(t *testing.T) {
 	}
 }
 
+func TestOutputAnnotationPathEmpty(t *testing.T) {
+	t.Parallel()
+
+	imagePath := filepath.Join("/tmp", "photo.jpg")
+	want := AnnotationPath(imagePath)
+	if got := OutputAnnotationPath(imagePath, ""); got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+func TestOutputAnnotationPathSet(t *testing.T) {
+	t.Parallel()
+
+	imagePath := filepath.Join("/tmp", "photo.jpg")
+	outDir := filepath.Join("/tmp", "annotations")
+	want := filepath.Join(outDir, "photo.jpg.pici.json")
+	if got := OutputAnnotationPath(imagePath, outDir); got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+func TestSaveCreatesMissingParentDirectories(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "annotations", "target.png.pici.json")
+
+	if err := Save(path, &File{
+		Image:       "../../target.png",
+		Width:       10,
+		Height:      10,
+		Annotations: []Annotation{},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("expected annotation file to exist, got %v", err)
+	}
+}
+
 func TestRelativeImagePath(t *testing.T) {
 	t.Parallel()
 

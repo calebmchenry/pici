@@ -180,7 +180,7 @@ func resolveOutputDirectory(outDir string) (string, error) {
 
 	info, err := os.Stat(absOutDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("out directory does not exist: %s", absOutDir)
+		return absOutDir, nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("inspect out directory: %w", err)

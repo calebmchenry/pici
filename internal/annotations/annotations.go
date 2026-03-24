@@ -100,7 +100,7 @@ func Save(path string, file *File) error {
 		return fmt.Errorf("close temp annotation file: %w", err)
 	}
 
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := replaceAnnotationFile(tmpName, path); err != nil {
 		return fmt.Errorf("replace annotation file: %w", err)
 	}
 

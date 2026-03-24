@@ -701,13 +701,17 @@ export function App() {
         return;
       }
 
+      if (!canEdit) {
+        return;
+      }
+
       if (event.key === "Delete" || event.key === "Backspace") {
         event.preventDefault();
         handleDelete(selectedAnnotationId);
         return;
       }
 
-      if (!meta || !canEdit) {
+      if (!meta) {
         return;
       }
 
@@ -886,7 +890,8 @@ export function App() {
             hoveredId={hoveredAnnotationId}
             visibleMarkerIds={visibleMarkerIds}
             isStackedLayout={effectiveStackedLayout}
-            emptyStateVisible={annotations.length === 0}
+            editable={canEdit}
+            emptyStateVisible={canEdit && annotations.length === 0}
             cards={cardLayer}
             onAddAnnotation={handleAddAnnotation}
             onSelectAnnotation={setSelectedAnnotationId}

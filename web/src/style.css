@@ -328,6 +328,10 @@ body {
   max-width: 100%;
 }
 
+.zoom-cursor-default {
+  cursor: default;
+}
+
 .zoom-cursor-crosshair {
   cursor: crosshair;
 }

@@ -23,6 +23,7 @@ interface PanSession {
 
 interface UseZoomPanOptions {
   enabled: boolean;
+  editable: boolean;
   viewportRef: { current: HTMLElement | null };
 }
 
@@ -391,7 +392,13 @@ export function useZoomPan(options: UseZoomPanOptions): UseZoomPanResult {
     return false;
   }, []);
 
-  const cursorMode: ZoomCursorMode = isPanning ? "grabbing" : isSpaceHeld ? "grab" : "crosshair";
+  const cursorMode: ZoomCursorMode = isPanning
+    ? "grabbing"
+    : isSpaceHeld
+      ? "grab"
+      : options.editable
+        ? "crosshair"
+        : "grab";
 
   return {
     scale: state.scale,

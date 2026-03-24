@@ -203,6 +203,61 @@ func TestSaveUsesAtomicWritePattern(t *testing.T) {
 	}
 }
 
+func TestSaveOverwritesExistingFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "target.png.pici.json")
+
+	first := &File{
+		Image:  "target.png",
+		Width:  10,
+		Height: 10,
+		Annotations: []Annotation{
+			{ID: "a1", X: 1, Y: 1, Comment: "first"},
+		},
+	}
+	if err := Save(path, first); err != nil {
+		t.Fatalf("save first annotation file: %v", err)
+	}
+
+	second := &File{
+		Image:  "target.png",
+		Width:  20,
+		Height: 20,
+		Annotations: []Annotation{
+			{ID: "b1", X: 2, Y: 3, Comment: "second"},
+		},
+	}
+	if err := Save(path, second); err != nil {
+		t.Fatalf("save second annotation file: %v", err)
+	}
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("load overwritten file: %v", err)
+	}
+
+	want := &File{
+		Schema:      SchemaURL,
+		Image:       second.Image,
+		Width:       second.Width,
+		Height:      second.Height,
+		Annotations: second.Annotations,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("overwrite mismatch\ngot:  %#v\nwant: %#v", got, want)
+	}
+
+	tempMatches, err := filepath.Glob(filepath.Join(dir, "target.png.pici.json.tmp-*"))
+	if err != nil {
+		t.Fatalf("glob temp files: %v", err)
+	}
+	if len(tempMatches) != 0 {
+		t.Fatalf("expected temp files to be cleaned up, found %v", tempMatches)
+	}
+}
+
 func TestAnnotationPath(t *testing.T) {
 	t.Parallel()
 

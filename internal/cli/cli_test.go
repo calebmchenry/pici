@@ -362,6 +362,172 @@ func TestCatCommandValidFile(t *testing.T) {
 	}
 }
 
+func TestCatMarkdownFormat(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(imagePath); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	jsonPath := annotations.AnnotationPath(imagePath)
+	if err := annotations.Save(jsonPath, &annotations.File{
+		Image:  "photo.png",
+		Width:  8,
+		Height: 6,
+		Annotations: []annotations.Annotation{
+			{ID: "a1", X: 1, Y: 2, Comment: "first"},
+			{ID: "a2", X: 4, Y: 5, Comment: "second line\nnext"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "cat", "--format", "markdown", jsonPath)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	expected := strings.Join([]string{
+		"# Annotations: " + filepath.ToSlash(jsonPath),
+		"",
+		"| # | ID | X | Y | Comment |",
+		"|---|---|---|---|---|",
+		"| 1 | a1 | 1 | 2 | first |",
+		"| 2 | a2 | 4 | 5 | second line<br>next |",
+		"",
+	}, "\n")
+	if stdout != expected {
+		t.Fatalf("unexpected markdown cat output\ngot:\n%q\nwant:\n%q", stdout, expected)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestCatMarkdownEmptyAnnotations(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(imagePath); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	jsonPath := annotations.AnnotationPath(imagePath)
+	if err := annotations.Save(jsonPath, &annotations.File{
+		Image:       "photo.png",
+		Width:       8,
+		Height:      6,
+		Annotations: []annotations.Annotation{},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "cat", "--format", "markdown", jsonPath)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	expected := strings.Join([]string{
+		"# Annotations: " + filepath.ToSlash(jsonPath),
+		"",
+		"| # | ID | X | Y | Comment |",
+		"|---|---|---|---|---|",
+		"",
+	}, "\n")
+	if stdout != expected {
+		t.Fatalf("unexpected markdown cat output\ngot:\n%q\nwant:\n%q", stdout, expected)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestCatMarkdownEscapesPipes(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(imagePath); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	jsonPath := annotations.AnnotationPath(imagePath)
+	if err := annotations.Save(jsonPath, &annotations.File{
+		Image:  "photo.png",
+		Width:  8,
+		Height: 6,
+		Annotations: []annotations.Annotation{
+			{ID: "a1", X: 1, Y: 2, Comment: "left|right"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	stdout, _, err := executeCommand(cmd, "cat", "--format", "markdown", jsonPath)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if !strings.Contains(stdout, "| 1 | a1 | 1 | 2 | left\\|right |") {
+		t.Fatalf("expected pipe escaping in markdown output, got:\n%s", stdout)
+	}
+}
+
+func TestCatInvalidFormat(t *testing.T) {
+	t.Parallel()
+
+	cmd := NewRootCommand()
+	_, _, err := executeCommand(cmd, "cat", "--format", "bogus", "ignored.pici.json")
+	if err == nil {
+		t.Fatal("expected invalid format error")
+	}
+	if !strings.Contains(err.Error(), "unsupported format") {
+		t.Fatalf("expected unsupported format error, got %v", err)
+	}
+}
+
+func TestCatDefaultFormatUnchanged(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(imagePath); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	jsonPath := annotations.AnnotationPath(imagePath)
+	if err := annotations.Save(jsonPath, &annotations.File{
+		Image:  "photo.png",
+		Width:  8,
+		Height: 6,
+		Annotations: []annotations.Annotation{
+			{ID: "a1", X: 1, Y: 2, Comment: "default output"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	defaultStdout, defaultStderr, err := executeCommand(cmd, "cat", jsonPath)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	cmd = NewRootCommand()
+	textStdout, textStderr, err := executeCommand(cmd, "cat", "--format", "text", jsonPath)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if defaultStdout != textStdout {
+		t.Fatalf("expected default text output to remain unchanged\ndefault:\n%q\ntext:\n%q", defaultStdout, textStdout)
+	}
+	if strings.TrimSpace(defaultStderr) != strings.TrimSpace(textStderr) {
+		t.Fatalf("expected matching stderr output\ndefault: %q\ntext: %q", defaultStderr, textStderr)
+	}
+}
+
 func TestCatCommandZeroAnnotations(t *testing.T) {
 	t.Parallel()
 
@@ -936,7 +1102,50 @@ func TestAnnotateOutDirFlag(t *testing.T) {
 	assertSamePath(t, absOutDir, gotOptions.OutDir)
 }
 
-func TestAnnotateOutDirMustExist(t *testing.T) {
+func TestAnnotateOutDirAcceptsMissing(t *testing.T) {
+	originalStartServer := startServer
+	originalCreateListener := createListener
+	originalOpenBrowser := openBrowser
+	t.Cleanup(func() {
+		startServer = originalStartServer
+		createListener = originalCreateListener
+		openBrowser = originalOpenBrowser
+	})
+	openBrowser = func(string) error { return nil }
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "photo.png")
+	if err := writeCLIImage(target); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	missingOutDir := filepath.Join(dir, "missing", "nested")
+	absMissingOutDir, err := filepath.Abs(missingOutDir)
+	if err != nil {
+		t.Fatalf("resolve abs out dir: %v", err)
+	}
+
+	listener := &testListener{
+		addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080},
+	}
+	createListener = func(_ string, _ string) (net.Listener, error) {
+		return listener, nil
+	}
+
+	var gotOptions server.SessionOptions
+	startServer = func(_ net.Listener, options server.SessionOptions) error {
+		gotOptions = options
+		return nil
+	}
+
+	cmd := NewRootCommand()
+	_, _, err = executeCommand(cmd, "annotate", "--out", missingOutDir, target)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	assertSamePath(t, absMissingOutDir, gotOptions.OutDir)
+}
+
+func TestAnnotateOutDirRejectsExistingFile(t *testing.T) {
 	originalStartServer := startServer
 	originalCreateListener := createListener
 	originalOpenBrowser := openBrowser
@@ -961,13 +1170,17 @@ func TestAnnotateOutDirMustExist(t *testing.T) {
 	if err := writeCLIImage(target); err != nil {
 		t.Fatalf("write image: %v", err)
 	}
+	outPath := filepath.Join(dir, "annotations.json")
+	if err := os.WriteFile(outPath, []byte("not-a-directory"), 0o644); err != nil {
+		t.Fatalf("write out file: %v", err)
+	}
 
 	cmd := NewRootCommand()
-	_, _, err := executeCommand(cmd, "annotate", "--out", filepath.Join(dir, "missing"), target)
+	_, _, err := executeCommand(cmd, "annotate", "--out", outPath, target)
 	if err == nil {
 		t.Fatal("expected out-dir validation error")
 	}
-	if !strings.Contains(err.Error(), "out directory does not exist") {
+	if !strings.Contains(err.Error(), "out path must be a directory") {
 		t.Fatalf("expected out-dir error, got %v", err)
 	}
 }

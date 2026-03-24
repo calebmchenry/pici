@@ -12,6 +12,7 @@ const DEFAULT_META: Meta = {
 };
 const ANNOTATION_LOAD_WARNING =
   "Existing annotations could not be loaded. The file may be malformed. Editing is disabled to prevent data loss.";
+const EMPTY_STATE_HINT = "Click anywhere on the image to place your first marker.";
 
 class ResizeObserverMock {
   observe = vi.fn();
@@ -1097,14 +1098,14 @@ describe("App interactions", () => {
   it("shows an empty-state hint before first annotation and hides it after", async () => {
     await renderApp({ annotations: [] });
 
-    expect(screen.getByText("Click anywhere on the image to place your first marker.")).toBeTruthy();
+    expect(screen.getByText(EMPTY_STATE_HINT)).toBeTruthy();
 
     const image = screen.getByAltText("Target annotation") as HTMLImageElement;
     setImageRect(image);
     fireEvent.click(image, { clientX: 20, clientY: 20 });
 
     await waitFor(() => {
-      expect(screen.queryByText("Click anywhere on the image to place your first marker.")).toBeNull();
+      expect(screen.queryByText(EMPTY_STATE_HINT)).toBeNull();
     });
   });
 
@@ -1217,6 +1218,45 @@ describe("App interactions", () => {
     expect(enabledInputs).toHaveLength(0);
   });
 
+  it("hides empty-state hint and crosshair while annotation recovery is active", async () => {
+    await renderApp({
+      annotations: [],
+      metaAnnotationLoadErrorByPath: {
+        "sample.png": "parse annotation file: unexpected EOF"
+      },
+      annotationsLoadErrorByPath: {
+        "sample.png": "parse annotation file: unexpected EOF"
+      }
+    });
+
+    expect(screen.getByText(ANNOTATION_LOAD_WARNING)).toBeTruthy();
+    expect(screen.queryByText(EMPTY_STATE_HINT)).toBeNull();
+
+    const viewport = document.querySelector(".zoom-viewport");
+    if (!viewport) {
+      throw new Error("Zoom viewport not found");
+    }
+    expect(viewport.className).not.toContain("zoom-cursor-crosshair");
+  });
+
+  it("hides empty-state hint when the image becomes unavailable", async () => {
+    await renderApp({ annotations: [] });
+    expect(screen.getByText(EMPTY_STATE_HINT)).toBeTruthy();
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    fireEvent.error(image);
+
+    await waitFor(() => {
+      expect(screen.getByText("Image unavailable")).toBeTruthy();
+      expect(screen.queryByText(EMPTY_STATE_HINT)).toBeNull();
+      const viewport = document.querySelector(".zoom-viewport");
+      if (!viewport) {
+        throw new Error("Zoom viewport not found");
+      }
+      expect(viewport.className).not.toContain("zoom-cursor-crosshair");
+    });
+  });
+
   it("disables all editing while annotationLoadError is present", async () => {
     await renderApp({
       annotations: [{ id: "a-1", x: 20, y: 20, comment: "Locked note" }],
@@ -1229,15 +1269,20 @@ describe("App interactions", () => {
     setImageRect(image);
     const textarea = screen.getByDisplayValue("Locked note") as HTMLTextAreaElement;
     const deleteButton = screen.getByLabelText("Delete annotation") as HTMLButtonElement;
+    const marker = screen.getByLabelText("Annotation 1");
+    const initialLeft = marker.style.left;
     expect(textarea.disabled).toBe(true);
     expect(deleteButton.disabled).toBe(true);
 
     fireEvent.click(image, { clientX: 75, clientY: 75 });
-    fireEvent.click(screen.getByLabelText("Annotation 1"));
+    fireEvent.click(marker);
     fireEvent.keyDown(document, { key: "Delete" });
+    fireEvent.keyDown(document, { key: "Backspace" });
+    fireEvent.keyDown(document, { key: "ArrowRight" });
 
     await waitFor(() => {
       expect(document.querySelectorAll("[data-annotation-id]").length).toBe(1);
+      expect(marker.style.left).toBe(initialLeft);
       const locked = screen.getByDisplayValue("Locked note") as HTMLTextAreaElement;
       expect(locked.disabled).toBe(true);
     });
@@ -1359,7 +1404,7 @@ describe("App interactions", () => {
 
     await waitFor(() => {
       expect(screen.queryByDisplayValue("Alpha note")).toBeNull();
-      expect(screen.getByText("Click anywhere on the image to place your first marker.")).toBeTruthy();
+      expect(screen.getByText(EMPTY_STATE_HINT)).toBeTruthy();
     });
 
     const requestedMetaPaths = fetchMock.mock.calls

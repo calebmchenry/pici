@@ -5,7 +5,7 @@ import { useZoomPan } from "./useZoomPan";
 
 function Harness() {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const zoom = useZoomPan({ enabled: true, viewportRef });
+  const zoom = useZoomPan({ enabled: true, editable: true, viewportRef });
   const [suppressed, setSuppressed] = useState("none");
 
   return (

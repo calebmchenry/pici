@@ -32,6 +32,7 @@ interface ImageCanvasProps {
   hoveredId: string | null;
   visibleMarkerIds: Set<string>;
   isStackedLayout: boolean;
+  editable: boolean;
   emptyStateVisible: boolean;
   cards: ComponentChildren;
   onAddAnnotation: (x: number, y: number) => void;
@@ -56,6 +57,7 @@ export function ImageCanvas(props: ImageCanvasProps) {
   const zoomEnabled = !props.isStackedLayout && props.naturalWidth > 0 && props.naturalHeight > 0;
   const zoomPan = useZoomPan({
     enabled: zoomEnabled,
+    editable: props.editable,
     viewportRef
   });
 
@@ -156,6 +158,10 @@ export function ImageCanvas(props: ImageCanvasProps) {
   }, []);
 
   const handleImageClick = (event: MouseEvent) => {
+    if (!props.editable) {
+      return;
+    }
+
     if (zoomPan.isPanning || zoomPan.isSpaceHeld || zoomPan.consumeClickSuppression()) {
       return;
     }
@@ -199,7 +205,8 @@ export function ImageCanvas(props: ImageCanvasProps) {
           ref={viewportRef}
           className={classNames(
             "zoom-viewport",
-            zoomPan.cursorMode === "crosshair" && "zoom-cursor-crosshair",
+            "zoom-cursor-default",
+            props.editable && zoomPan.cursorMode === "crosshair" && "zoom-cursor-crosshair",
             zoomPan.cursorMode === "grab" && "zoom-cursor-grab",
             zoomPan.cursorMode === "grabbing" && "zoom-cursor-grabbing"
           )}
@@ -271,7 +278,7 @@ export function ImageCanvas(props: ImageCanvasProps) {
             </ol>
           </div>
 
-          {props.emptyStateVisible ? (
+          {props.editable && props.emptyStateVisible ? (
             <p className="canvas-empty-state">Click anywhere on the image to place your first marker.</p>
           ) : null}
         </div>

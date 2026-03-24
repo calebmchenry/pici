@@ -547,6 +547,75 @@ func TestPathAwareAnnotationsPut(t *testing.T) {
 	}
 }
 
+func TestAnnotationsPutBodyTooLarge(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 20, 8); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	oversizedComment := strings.Repeat("a", maxAnnotationsBodySize+1)
+	payload := `{"annotations":[{"id":"a1","x":1,"y":2,"comment":"` + oversizedComment + `"}]}`
+
+	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations", strings.NewReader(payload))
+	if err != nil {
+		t.Fatalf("create put request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("send put request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", resp.StatusCode)
+	}
+}
+
+func TestAnnotationsPutNormalSize(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 20, 8); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	payload := `{"annotations":[{"id":"a1","x":1,"y":2,"comment":"ok"}]}`
+
+	req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/annotations", strings.NewReader(payload))
+	if err != nil {
+		t.Fatalf("create put request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("send put request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+}
+
 func TestAnnotationsSaveWithOutDir(t *testing.T) {
 	t.Parallel()
 

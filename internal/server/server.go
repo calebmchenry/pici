@@ -38,7 +38,10 @@ var serve = func(server *http.Server, listener net.Listener) error {
 	return server.Serve(listener)
 }
 
-const maxThumbnailDimension = 48
+const (
+	maxThumbnailDimension  = 48
+	maxAnnotationsBodySize = 10 << 20 // 10 MB
+)
 
 func Handler(options SessionOptions) (http.Handler, error) {
 	session, err := newHandlerSession(options)
@@ -216,6 +219,8 @@ func Handler(options SessionOptions) (http.Handler, error) {
 				"annotations": loaded.Annotations,
 			})
 		case http.MethodPut:
+			r.Body = http.MaxBytesReader(w, r.Body, maxAnnotationsBodySize)
+
 			var payload struct {
 				Annotations []annotations.Annotation `json:"annotations"`
 			}

@@ -331,6 +331,177 @@ func TestValidateRejectsOutOfBoundsCoordinates(t *testing.T) {
 	}
 }
 
+func TestValidateNegativeX(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 12, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:  "photo.png",
+		Width:  12,
+		Height: 9,
+		Annotations: []Annotation{
+			{ID: "a1", X: -1, Y: 3, Comment: "x negative"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if !hasIssue(result.Errors, "annotations[0].x", "") {
+		t.Fatalf("expected negative x error, got %#v", result.Errors)
+	}
+}
+
+func TestValidateNegativeY(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 12, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:  "photo.png",
+		Width:  12,
+		Height: 9,
+		Annotations: []Annotation{
+			{ID: "a1", X: 3, Y: -5, Comment: "y negative"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if !hasIssue(result.Errors, "annotations[0].y", "") {
+		t.Fatalf("expected negative y error, got %#v", result.Errors)
+	}
+}
+
+func TestValidateNegativeXAndY(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 12, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:  "photo.png",
+		Width:  12,
+		Height: 9,
+		Annotations: []Annotation{
+			{ID: "a1", X: -1, Y: -5, Comment: "both negative"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if !hasIssue(result.Errors, "annotations[0].x", "") {
+		t.Fatalf("expected negative x error, got %#v", result.Errors)
+	}
+	if !hasIssue(result.Errors, "annotations[0].y", "") {
+		t.Fatalf("expected negative y error, got %#v", result.Errors)
+	}
+}
+
+func TestValidateZeroWidth(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 12, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:  "photo.png",
+		Width:  0,
+		Height: 9,
+		Annotations: []Annotation{
+			{ID: "a1", X: 2, Y: 3, Comment: "zero width"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if !hasIssue(result.Errors, "width", "") {
+		t.Fatalf("expected zero width error, got %#v", result.Errors)
+	}
+}
+
+func TestValidateNegativeHeight(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 12, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:  "photo.png",
+		Width:  12,
+		Height: -1,
+		Annotations: []Annotation{
+			{ID: "a1", X: 2, Y: 3, Comment: "negative height"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if !hasIssue(result.Errors, "height", "") {
+		t.Fatalf("expected negative height error, got %#v", result.Errors)
+	}
+}
+
+func TestValidateZeroDimensionsSkipsCoordinateCheck(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 12, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	jsonPath := AnnotationPath(imagePath)
+	if err := Save(jsonPath, &File{
+		Image:  "photo.png",
+		Width:  0,
+		Height: 9,
+		Annotations: []Annotation{
+			{ID: "a1", X: 999, Y: 999, Comment: "would be out of bounds"},
+		},
+	}); err != nil {
+		t.Fatalf("save annotation file: %v", err)
+	}
+
+	result := Validate(jsonPath)
+	if !hasIssue(result.Errors, "width", "") {
+		t.Fatalf("expected width error, got %#v", result.Errors)
+	}
+	if hasIssue(result.Errors, "annotations[0].x", "") {
+		t.Fatalf("expected no coordinate x error when dimensions are invalid, got %#v", result.Errors)
+	}
+	if hasIssue(result.Errors, "annotations[0].y", "") {
+		t.Fatalf("expected no coordinate y error when dimensions are invalid, got %#v", result.Errors)
+	}
+}
+
 func TestValidateNegativeCoordinateFailsSchemaValidation(t *testing.T) {
 	t.Parallel()
 

@@ -115,6 +115,21 @@ func Validate(path string) ValidationResult {
 	if len(result.Errors) > 0 {
 		return result
 	}
+	if file.Width <= 0 {
+		result.Errors = append(result.Errors, ValidationError{
+			Field:   "width",
+			Message: fmt.Sprintf("width must be positive, got %d", file.Width),
+		})
+	}
+	if file.Height <= 0 {
+		result.Errors = append(result.Errors, ValidationError{
+			Field:   "height",
+			Message: fmt.Sprintf("height must be positive, got %d", file.Height),
+		})
+	}
+	if len(result.Errors) > 0 {
+		return result
+	}
 
 	imagePath := ResolveImagePath(path, file.Image)
 	actualWidth, actualHeight, err := ImageDimensions(imagePath)
@@ -140,6 +155,18 @@ func Validate(path string) ValidationResult {
 	}
 
 	for i, annotation := range file.Annotations {
+		if annotation.X < 0 {
+			result.Errors = append(result.Errors, ValidationError{
+				Field:   fmt.Sprintf("annotations[%d].x", i),
+				Message: fmt.Sprintf("annotation %q x=%d must not be negative", annotationLabel(annotation, i), annotation.X),
+			})
+		}
+		if annotation.Y < 0 {
+			result.Errors = append(result.Errors, ValidationError{
+				Field:   fmt.Sprintf("annotations[%d].y", i),
+				Message: fmt.Sprintf("annotation %q y=%d must not be negative", annotationLabel(annotation, i), annotation.Y),
+			})
+		}
 		if annotation.X >= file.Width {
 			result.Errors = append(result.Errors, ValidationError{
 				Field:   fmt.Sprintf("annotations[%d].x", i),

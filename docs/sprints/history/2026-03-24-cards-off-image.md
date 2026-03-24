@@ -1,127 +1,146 @@
-# Sprint 017: Cards-Off-Image Constrained Layout Hardening
+# Sprint 018: Input Validation Hardening & Request Safety
 
 ## Overview
 
-Sprint 016 shipped cards-off-image layout with desktop gutter placement and stacked mobile fallback. However, `layoutCommentCards()` still falls back to `placeStackedOutsideImage()` (`web/src/lib/commentLayout.ts:279-303`), which places cards to the right of `canvasBounds` without bounds checking. Combined with the media-query-only stacking decision in `web/src/app.tsx:44-49`, this can push cards off-screen on wide-but-cramped viewports — violating `docs/INTENT.md:64`.
+The entire `docs/backlog.md` is complete — every documented feature has shipped. The drafts (`codex-draft.md`) and all three critiques (`claude-critique.md`, `codex-critique.md`, `gemini-critique.md`) converge on the same finding: `docs/drafts/current-item.md` never existed because the backlog picker had no unfinished item to select.
 
-This sprint makes desktop layout failure explicit, introduces geometry-driven forced stacked mode, and promotes stacked CSS rules so they work independent of the `960px` breakpoint.
+Rather than invent scope, this sprint addresses **real hardening gaps** identified by codebase analysis — specifically, server-side input validation holes and a missing request-body size limit that all three critiques flagged as the kind of work a "post-completion" sprint should deliver.
 
 ## Committed Hashes
 
-These are the backlog hashes from `docs/backlog.md` this sprint delivers (hardening/refinement of already-shipped features):
+No new backlog hashes — all items in `docs/backlog.md:7-49` are already complete. This sprint is a **hardening pass** on shipped features. The work touches validation and server surfaces that underpin these delivered items:
 
-- `#cards-off-image` (`docs/backlog.md:39`) — Cards never render outside canvas bounds; forced stacked fallback when gutters are insufficient.
-- `#zoom-controls-off-image` (`docs/backlog.md:29`) — Zoom controls remain off-image in desktop mode and are hidden in forced stacked mode.
+- `#cards-off-image` (`docs/backlog.md:39`) — coordinate validation consistency
+- `#zoom-controls-off-image` (`docs/backlog.md:29`) — regression guard
+- `#hide-markers-with-comments` (`docs/backlog.md:30`) — regression guard
 
-Regression guard (not a separately addressed item):
-- `#hide-markers-with-comments` (`docs/backlog.md:30`) — Marker visibility must survive layout-mode transitions.
+**Backlog status:** All 22 items checked. No `current-item.md` exists or is needed for this hardening sprint.
 
 ## Files to Modify
 
-| File | Scope |
-|---|---|
-| `web/src/lib/commentLayout.ts:279-303,305-349` | Remove `placeStackedOutsideImage`. Change `layoutCommentCards` to return `null` when no bounded layout is possible. |
-| `web/src/lib/commentLayout.test.ts:54-105` | Update fallback test to expect `null`. Add bounded-placement and zero-gutter tests. |
-| `web/src/app.tsx:44-49,78-83,191-214,537-568` | Add `forcedStackedLayout` state. Compute `effectiveStackedLayout`. Consume layout engine `null` result. |
-| `web/src/components/ImageCanvas.tsx:56-60,276-289` | Switch zoom/chrome to `effectiveStackedLayout` instead of raw breakpoint boolean. |
-| `web/src/style.css:267-283,646-708` | Promote `.floating-card-layer-stacked` and stacked card rules out of `@media (max-width: 960px)` so they activate by class. Keep media query as one trigger. |
-| `web/src/app.test.tsx:169-255,455-515,708-873` | Add constrained-desktop, forced-stacked recovery, zoom-control, and marker-visibility regression tests. |
+| File | Change |
+|------|--------|
+| `internal/annotations/validate.go` | Add negative coordinate validation (`x < 0`, `y < 0`). Add `width <= 0` / `height <= 0` rejection. |
+| `internal/annotations/validate_test.go` | Add test cases for negative coordinates, zero/negative dimensions. |
+| `internal/server/server.go` | Add `http.MaxBytesReader` on the `/api/annotations` PUT handler. |
+| `internal/server/server_test.go` | Add test for oversized request body rejection. |
 
 ## Implementation Steps
 
-### Phase 1: Layout Engine Contract
+### Phase 1: Negative Coordinate Validation
 
-1. **Remove `placeStackedOutsideImage`** in `web/src/lib/commentLayout.ts:279-303`. This function unconditionally places cards outside `canvasBounds` — delete it.
+**Problem:** `validate.go:142-155` checks `x >= width` and `y >= height` (upper bounds) but never checks `x < 0` or `y < 0`. The frontend clamps to `[0, width-1]` in `web/src/lib/coordinates.ts:40-71`, but server-side validation should not rely on the frontend for correctness.
 
-2. **Update `layoutCommentCards`** (`web/src/lib/commentLayout.ts:305-349`):
-   - Return type: `Record<string, PositionedCard> | null`.
-   - If all cards can be placed within `canvasBounds` and outside `imageRect`, return the placement map.
-   - If any card cannot be placed within bounds, return `null` (atomic failure — no partial placement).
+1. In `internal/annotations/validate.go`, inside the annotation loop at line 142, add checks before the existing upper-bound checks:
 
-3. **Update `web/src/lib/commentLayout.test.ts`**:
-   - Change the existing fallback test (`54-105`) to expect `null` instead of off-canvas positions.
-   - Add test: when every gutter is too small, `layoutCommentCards` returns `null`.
-   - Add test: when placement succeeds, every card is inside `canvasBounds` and outside `imageRect`.
-   - Add test: zero-gutter canvas (`canvasBounds === imageRect`) returns `null`.
-
-### Phase 2: App State — Forced Stacked Layout
-
-4. **Add state in `web/src/app.tsx`** (near line 83):
-   ```ts
-   const [forcedStackedLayout, setForcedStackedLayout] = useState(false);
-   const effectiveStackedLayout = isStackedLayout || forcedStackedLayout;
+   ```go
+   if annotation.X < 0 {
+       result.Errors = append(result.Errors, ValidationError{
+           Field:   fmt.Sprintf("annotations[%d].x", i),
+           Message: fmt.Sprintf("annotation %q x=%d must not be negative", annotationLabel(annotation, i), annotation.X),
+       })
+   }
+   if annotation.Y < 0 {
+       result.Errors = append(result.Errors, ValidationError{
+           Field:   fmt.Sprintf("annotations[%d].y", i),
+           Message: fmt.Sprintf("annotation %q y=%d must not be negative", annotationLabel(annotation, i), annotation.Y),
+       })
+   }
    ```
-   - Rename existing `isStackedLayout` to `viewportStackedLayout` where clarity helps, but `effectiveStackedLayout` is the value passed to child components and used for rendering decisions.
 
-5. **Update layout effect** (`web/src/app.tsx:537-568`):
-   - Only run desktop layout when `viewportStackedLayout` is false.
-   - If `layoutCommentCards` returns `null`, call `setForcedStackedLayout(true)` and clear `cardLayout`.
-   - If `layoutCommentCards` returns a valid placement, call `setForcedStackedLayout(false)` and update `cardLayout`.
-   - On every run of the effect (including after resize), re-attempt desktop layout before deciding — this is the recovery path. `forcedStackedLayout` is reset to `false` when bounded placement succeeds again.
+2. Add tests in `internal/annotations/validate_test.go`:
+   - **`TestValidateNegativeX`**: annotation with `x: -1` → error on `annotations[0].x`.
+   - **`TestValidateNegativeY`**: annotation with `y: -5` → error on `annotations[0].y`.
+   - **`TestValidateNegativeXAndY`**: both negative → two errors.
+   - Verify existing positive-coordinate tests still pass.
 
-6. **Forced-stacked lifecycle rules**:
-   - **Sets**: when `layoutCommentCards` returns `null` and `viewportStackedLayout` is false.
-   - **Clears**: when `layoutCommentCards` returns a valid placement on a subsequent run (geometry changed via resize, card deletion, or image switch).
-   - **Empty state**: when `cardsInView.length === 0`, the layout effect short-circuits — `forcedStackedLayout` should remain at its current value (no flicker).
-   - **Image switch**: `resetPerImageState` should clear `forcedStackedLayout` to `false` so the new image gets a fresh layout attempt.
-   - **Sticky behavior**: the forced-stacked decision is made once per layout pass. It does not flicker because recovery only happens when a full layout pass succeeds.
+### Phase 2: Zero/Negative Dimension Validation
 
-### Phase 3: Component & CSS Updates
+**Problem:** `validate.go` validates coordinates against `width`/`height` but never checks that dimensions themselves are positive. A file with `width: 0` would make all coordinate checks vacuously pass.
 
-7. **Update `web/src/components/ImageCanvas.tsx:56-60,276-289`**:
-   - Use `effectiveStackedLayout` (passed as `isStackedLayout` prop) for `zoomEnabled`, root classes, floating-card-layer classes, and zoom-control rendering.
-   - No logic changes needed if the app already passes a single boolean — just ensure it's the effective value, not the raw breakpoint.
+1. In `internal/annotations/validate.go`, after the `LoadStrict` call and duplicate-ID check (around line 110), add:
 
-8. **Promote stacked CSS rules in `web/src/style.css`**:
-   - Move `.floating-card-layer-stacked` rules and `.comment-card` stacked variants out of `@media (max-width: 960px)` block (`646-708`).
-   - These rules should apply whenever the `.floating-card-layer-stacked` class is present, regardless of viewport width.
-   - Keep the `@media (max-width: 960px)` query as one way to trigger the stacked class (via the `viewportStackedLayout` state), but it's no longer the only trigger.
-   - Remove the fixed `20rem` right-padding desktop gutter assumption (`267-283`) when forced stacked mode is active — use the `.floating-card-layer-stacked` class to override it.
+   ```go
+   if file.Width <= 0 {
+       result.Errors = append(result.Errors, ValidationError{
+           Field:   "width",
+           Message: fmt.Sprintf("width must be positive, got %d", file.Width),
+       })
+   }
+   if file.Height <= 0 {
+       result.Errors = append(result.Errors, ValidationError{
+           Field:   "height",
+           Message: fmt.Sprintf("height must be positive, got %d", file.Height),
+       })
+   }
+   if len(result.Errors) > 0 {
+       return result
+   }
+   ```
 
-### Phase 4: Tests
+2. Add tests:
+   - **`TestValidateZeroWidth`**: `width: 0` → error on `width`.
+   - **`TestValidateNegativeHeight`**: `height: -1` → error on `height`.
+   - **`TestValidateZeroDimensionsSkipsCoordinateCheck`**: `width: 0` with annotations → only dimension error, no coordinate errors (early return).
 
-9. **Update `web/src/app.test.tsx`**:
-   - **Constrained desktop**: `matchMedia` returns false (wide viewport) but canvas is too narrow for cards — verify forced stacked mode activates.
-   - **Recovery**: after forced stacked mode, resize canvas larger — verify desktop layout resumes.
-   - **Zero annotations after forced stacked**: delete all cards while in forced stacked mode — verify no crash or flicker.
-   - **Zoom controls**: verify zoom controls are visible in desktop mode, hidden in forced stacked mode.
-   - **Marker visibility**: toggle hide-comments, then trigger layout mode change — verify markers re-hide correctly after transition.
-   - **Image switch**: switch images while in forced stacked mode — verify fresh layout attempt on new image.
+### Phase 3: Request Body Size Limit
 
-### Phase 5: Verification
+**Problem:** `server.go:222` decodes the request body with no size limit. A client can POST an arbitrarily large JSON payload to `/api/annotations`, exhausting server memory.
 
-10. Run all verification commands per `CLAUDE.md`:
-    ```
-    npm run --prefix web test
-    npm run --prefix web build
-    make test
-    make build
-    ```
+1. In `internal/server/server.go`, at the top of the `MethodPut` case (line 218), wrap the request body:
+
+   ```go
+   const maxBodySize = 10 << 20 // 10 MB
+   r.Body = http.MaxBytesReader(w, r.Body, maxBodySize)
+   ```
+
+2. The existing `json.NewDecoder(r.Body).Decode()` call will return an error when the limit is exceeded, and the existing error handling at line 222-226 will return a 400.
+
+3. Add test in `internal/server/server_test.go`:
+   - **`TestAnnotationsPutBodyTooLarge`**: send a PUT with a body exceeding 10 MB → expect `400` status.
+   - **`TestAnnotationsPutNormalSize`**: send a PUT with a reasonable body → expect `200` (regression check).
+
+### Phase 4: Verification
+
+Run all verification commands per `CLAUDE.md`:
+
+```
+make test
+make build
+go vet ./...
+```
+
+## Tests Needed
+
+| Test | File | Validates |
+|------|------|-----------|
+| `TestValidateNegativeX` | `internal/annotations/validate_test.go` | `x < 0` rejected |
+| `TestValidateNegativeY` | `internal/annotations/validate_test.go` | `y < 0` rejected |
+| `TestValidateNegativeXAndY` | `internal/annotations/validate_test.go` | Both negative → two errors |
+| `TestValidateZeroWidth` | `internal/annotations/validate_test.go` | `width: 0` rejected |
+| `TestValidateNegativeHeight` | `internal/annotations/validate_test.go` | `height: -1` rejected |
+| `TestValidateZeroDimensionsSkipsCoordinateCheck` | `internal/annotations/validate_test.go` | Early return before coordinate checks |
+| `TestAnnotationsPutBodyTooLarge` | `internal/server/server_test.go` | 10 MB limit enforced |
+| `TestAnnotationsPutNormalSize` | `internal/server/server_test.go` | Normal payloads still accepted |
 
 ## Definition of Done
 
-- [ ] `layoutCommentCards` returns `Record<string, PositionedCard> | null` — `null` means no bounded layout possible.
-- [ ] `placeStackedOutsideImage` is removed.
-- [ ] Cards never render outside `canvasBounds` in desktop mode.
-- [ ] No desktop card overlaps the rendered `imageRect`.
-- [ ] Forced stacked mode activates when gutters are insufficient, even on viewports wider than `960px`.
-- [ ] Forced stacked mode clears when geometry permits desktop layout (resize larger, card deletion, image switch).
-- [ ] `resetPerImageState` clears `forcedStackedLayout` to `false`.
-- [ ] Zoom controls remain off-image in desktop mode; hidden in stacked/forced-stacked mode.
-- [ ] Comment-visibility toggle (`#hide-markers-with-comments`) works correctly after layout-mode transitions.
-- [ ] Existing mobile stacked behavior (`@media max-width: 960px`) remains intact.
-- [ ] No new external dependencies introduced.
-- [ ] `npm run --prefix web test` passes.
-- [ ] `npm run --prefix web build` succeeds.
+- [ ] `pici validate` rejects annotations with negative `x` or `y` coordinates.
+- [ ] `pici validate` rejects files with `width <= 0` or `height <= 0`.
+- [ ] Zero-dimension files do not produce misleading coordinate errors (early return).
+- [ ] The `/api/annotations` PUT endpoint rejects request bodies over 10 MB with a `400` status.
+- [ ] Normal-sized annotation saves continue to work.
+- [ ] All 8 new tests pass.
+- [ ] All existing tests continue to pass.
 - [ ] `make test` passes.
 - [ ] `make build` succeeds.
+- [ ] `go vet ./...` reports no issues.
+- [ ] No new external dependencies introduced.
 
 ## Risks
 
 | Risk | Mitigation |
-|---|---|
-| Layout flickers near the gutter-size cutoff between desktop and stacked. | Forced-stacked is sticky per layout pass. Recovery only happens when a full `layoutCommentCards` pass succeeds. No toggling within a single pass. |
-| Zoom state resets when `effectiveStackedLayout` changes because `useZoomPan` clears state when `enabled` becomes false (`web/src/hooks/useZoomPan.ts:323-329`). | Treat forced stacked as a real mode switch. Only trigger when bounded placement genuinely fails. Test zoom state explicitly. |
-| CSS specificity conflicts when promoting stacked rules out of the media query. | Promote rules using the existing `.floating-card-layer-stacked` class selector — same specificity, just no longer gated by `@media`. |
-| Resize observer fires during layout computation, causing stale geometry. | The layout effect re-runs on geometry changes via its dependency array. Stale reads produce a stale decision that self-corrects on the next observer callback. |
-| Tests assume media-query-only stacking and off-canvas fallback positions. | Update tests in Phase 1 (layout engine) before touching production code in Phase 2+. |
+|------|------------|
+| Negative coordinate check breaks existing files with `uint`-typed fields | Verify the `Annotation` struct uses `int` (signed). If fields are `uint`, negative values are impossible at the Go level and the check is unnecessary — remove it and rely on the JSON schema `minimum: 0` constraint instead. |
+| 10 MB body limit too small for images with thousands of annotations | 10 MB allows ~50,000 annotations at ~200 bytes each. Adjust if real usage requires more, but this is a safe default. |
+| Dimension validation rejects files saved by older versions | Existing files always have positive dimensions (set from real images). This only catches corruption or hand-edited files. |

@@ -191,7 +191,10 @@ export function ImageCanvas(props: ImageCanvasProps) {
 
   return (
     <section className="image-canvas">
-      <div ref={canvasRootRef} className="image-wrap">
+      <div
+        ref={canvasRootRef}
+        className={classNames("image-wrap", props.isStackedLayout && "image-wrap-stacked")}
+      >
         <div
           ref={viewportRef}
           className={classNames(

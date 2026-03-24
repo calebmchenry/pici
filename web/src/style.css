@@ -273,6 +273,14 @@ body {
   padding: 1rem 1rem 3.85rem;
 }
 
+.image-wrap-stacked {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  display: block;
+}
+
 .zoom-viewport {
   position: relative;
   display: inline-block;
@@ -280,6 +288,10 @@ body {
   max-width: clamp(320px, calc(100% - 20rem), 100%);
   max-height: calc(100% - 1rem);
   touch-action: manipulation;
+}
+
+.image-wrap-stacked .zoom-viewport {
+  max-width: 100%;
 }
 
 .zoom-cursor-crosshair {
@@ -413,6 +425,25 @@ body {
   position: absolute;
   inset: 0;
   pointer-events: none;
+}
+
+.floating-card-layer-stacked {
+  position: static;
+  inset: auto;
+  margin-top: 0.78rem;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.floating-card-layer-stacked .comment-card {
+  position: relative;
+  left: auto !important;
+  top: auto !important;
+  width: min(100%, 560px);
+  max-width: 100%;
+  margin-inline: auto;
 }
 
 .comment-card {
@@ -690,21 +721,6 @@ body {
     inset: auto;
     margin-top: 0.78rem;
     pointer-events: auto;
-  }
-
-  .floating-card-layer-stacked {
-    display: flex;
-    flex-direction: column;
-    gap: 0.7rem;
-  }
-
-  .floating-card-layer-stacked .comment-card {
-    position: relative;
-    left: auto !important;
-    top: auto !important;
-    width: min(100%, 560px);
-    max-width: 100%;
-    margin-inline: auto;
   }
 
   .canvas-empty-state {

@@ -75,7 +75,9 @@ export function App() {
   const [commentsVisible, setCommentsVisible] = useState(true);
   const [pendingPlacementId, setPendingPlacementId] = useState<string | null>(null);
   const [staleDismissed, setStaleDismissed] = useState(false);
-  const [isStackedLayout, setIsStackedLayout] = useState(readStackedLayout);
+  const [viewportStackedLayout, setViewportStackedLayout] = useState(readStackedLayout);
+  const [forcedStackedLayout, setForcedStackedLayout] = useState(false);
+  const effectiveStackedLayout = viewportStackedLayout || forcedStackedLayout;
   const [exitingCards, setExitingCards] = useState<Record<string, ExitingCard>>({});
   const [enteringCardIds, setEnteringCardIds] = useState<Record<string, true>>({});
   const [canvasGeometry, setCanvasGeometry] = useState<CanvasGeometry>(EMPTY_GEOMETRY);
@@ -122,6 +124,7 @@ export function App() {
     setStaleDismissed(false);
     setLoadError(null);
     setDidLoadInitialData(false);
+    setForcedStackedLayout(false);
     setLayoutTick((current) => current + 1);
     cardSizeByIdRef.current = {};
     cardElementByIdRef.current.clear();
@@ -195,7 +198,7 @@ export function App() {
 
     const media = window.matchMedia("(max-width: 960px)");
     const handleChange = () => {
-      setIsStackedLayout(media.matches);
+      setViewportStackedLayout(media.matches);
     };
 
     handleChange();
@@ -279,7 +282,7 @@ export function App() {
   useEffect(() => {
     cardSizeByIdRef.current = {};
     queueLayoutTick();
-  }, [isStackedLayout, queueLayoutTick]);
+  }, [effectiveStackedLayout, queueLayoutTick]);
 
   const handleImageSelect = useCallback(
     (path: string) => {
@@ -537,13 +540,17 @@ export function App() {
   useEffect(() => {
     if (
       !meta ||
-      isStackedLayout ||
       cardsInView.length === 0 ||
       canvasGeometry.canvasBounds.width <= 0 ||
       canvasGeometry.canvasBounds.height <= 0 ||
       canvasGeometry.imageRect.width <= 0 ||
       canvasGeometry.imageRect.height <= 0
     ) {
+      setCardLayout({});
+      return;
+    }
+
+    if (viewportStackedLayout) {
       setCardLayout({});
       return;
     }
@@ -558,11 +565,18 @@ export function App() {
       minGap: 14,
       defaultCardSize: { width: 250, height: 130 }
     });
+    if (!nextLayout) {
+      setForcedStackedLayout(true);
+      setCardLayout({});
+      return;
+    }
+
+    setForcedStackedLayout(false);
     setCardLayout(nextLayout);
   }, [
     canvasGeometry,
     cardsInView,
-    isStackedLayout,
+    viewportStackedLayout,
     layoutTick,
     meta
   ]);
@@ -702,7 +716,7 @@ export function App() {
     const isExiting = card.isExiting;
     const isEntering = Boolean(enteringCardIds[card.annotation.id]) && !isExiting;
     const layout = cardLayout[card.annotation.id];
-    const style = isStackedLayout
+    const style = effectiveStackedLayout
       ? undefined
       : {
           left: `${Math.round(layout?.left ?? 0)}px`,
@@ -720,7 +734,7 @@ export function App() {
         isHovered={!isExiting && card.annotation.id === hoveredAnnotationId}
         isEntering={isEntering}
         isExiting={isExiting}
-        isStackedLayout={isStackedLayout}
+        isStackedLayout={effectiveStackedLayout}
         onCommentChange={handleCommentChange}
         onDelete={(id) => handleDelete(id)}
         onSelect={setSelectedAnnotationId}
@@ -809,7 +823,7 @@ export function App() {
             selectedId={selectedAnnotationId}
             hoveredId={hoveredAnnotationId}
             visibleMarkerIds={visibleMarkerIds}
-            isStackedLayout={isStackedLayout}
+            isStackedLayout={effectiveStackedLayout}
             emptyStateVisible={annotations.length === 0}
             cards={cardLayer}
             onAddAnnotation={handleAddAnnotation}

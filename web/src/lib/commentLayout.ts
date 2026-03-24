@@ -276,38 +276,12 @@ function findPlacementInGutter(
   return null;
 }
 
-function placeStackedOutsideImage(
-  anchor: MarkerAnchor,
-  size: CardSize,
-  canvas: LayoutRect,
-  imageRect: LayoutRect,
-  placed: PositionedCard[],
-  gap: number
-): PositionedCard {
-  const left = imageRect.left + imageRect.width + gap;
-  let top = canvas.top;
-  let candidate: PositionedCard = {
-    id: anchor.id,
-    left,
-    top,
-    width: size.width,
-    height: size.height
-  };
-
-  while (intersects(candidate, imageRect) || overlapsAny(candidate, placed, gap)) {
-    top += size.height + gap;
-    candidate = { ...candidate, top };
-  }
-
-  return candidate;
-}
-
 export function layoutCommentCards(
   anchors: MarkerAnchor[],
   measuredSizes: Record<string, CardSize | undefined>,
   geometry: CommentLayoutGeometry,
   options: CommentLayoutOptions = {}
-): Record<string, PositionedCard> {
+): Record<string, PositionedCard> | null {
   if (anchors.length === 0) {
     return {};
   }
@@ -338,7 +312,7 @@ export function layoutCommentCards(
     }
 
     if (!placement) {
-      placement = placeStackedOutsideImage(anchor, size, canvasBounds, imageRect, placedCards, gap);
+      return null;
     }
 
     placedCards.push(placement);

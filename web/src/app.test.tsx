@@ -166,6 +166,14 @@ function getCardByCommentValue(comment: string): HTMLElement {
   return card as HTMLElement;
 }
 
+function getFloatingCardLayer(): HTMLElement {
+  const layer = document.querySelector(".floating-card-layer");
+  if (!layer) {
+    throw new Error("Floating card layer not found");
+  }
+  return layer as HTMLElement;
+}
+
 interface ImageRectOptions {
   width?: number;
   height?: number;
@@ -182,8 +190,8 @@ function setImageRect(image: HTMLImageElement, options: ImageRectOptions = {}) {
   const height = options.height ?? 100;
   const left = options.left ?? 0;
   const top = options.top ?? 0;
-  const canvasWidth = options.canvasWidth ?? width;
-  const canvasHeight = options.canvasHeight ?? height;
+  const canvasWidth = options.canvasWidth ?? width + 260;
+  const canvasHeight = options.canvasHeight ?? height + 200;
   const canvasLeft = options.canvasLeft ?? 0;
   const canvasTop = options.canvasTop ?? 0;
 
@@ -511,6 +519,200 @@ describe("App interactions", () => {
       const canvasRect = canvas.getBoundingClientRect();
       const imageRight = imageRect.right - canvasRect.left;
       expect(cardLeft).toBeGreaterThanOrEqual(imageRight + 14);
+    });
+  });
+
+  it("forces stacked layout on constrained desktop when bounded card layout is impossible", async () => {
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]
+    });
+
+    await screen.findByDisplayValue("Only note");
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image, {
+      width: 100,
+      height: 100,
+      left: 0,
+      top: 0,
+      canvasWidth: 100,
+      canvasHeight: 100
+    });
+    fireEvent.load(image);
+
+    await waitFor(() => {
+      expect(getFloatingCardLayer().className).toContain("floating-card-layer-stacked");
+      expect(getCardByCommentValue("Only note").className).toContain("comment-card-stacked");
+      expect(screen.queryByRole("group", { name: "Zoom controls" })).toBeNull();
+    });
+  });
+
+  it("recovers from forced stacked layout when canvas geometry allows bounded placement again", async () => {
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]
+    });
+
+    await screen.findByDisplayValue("Only note");
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+
+    setImageRect(image, {
+      width: 100,
+      height: 100,
+      left: 0,
+      top: 0,
+      canvasWidth: 100,
+      canvasHeight: 100
+    });
+    fireEvent.load(image);
+    await waitFor(() => {
+      expect(getFloatingCardLayer().className).toContain("floating-card-layer-stacked");
+    });
+
+    setImageRect(image, {
+      width: 120,
+      height: 120,
+      left: 120,
+      top: 60,
+      canvasWidth: 520,
+      canvasHeight: 360
+    });
+    fireEvent.load(image);
+
+    await waitFor(() => {
+      expect(getFloatingCardLayer().className).not.toContain("floating-card-layer-stacked");
+      expect(getCardByCommentValue("Only note").className).not.toContain("comment-card-stacked");
+      expect(screen.getByRole("group", { name: "Zoom controls" })).toBeTruthy();
+    });
+  });
+
+  it("hides zoom controls in forced stacked mode and shows them again after recovery", async () => {
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]
+    });
+
+    await screen.findByDisplayValue("Only note");
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image, {
+      width: 120,
+      height: 120,
+      left: 120,
+      top: 60,
+      canvasWidth: 520,
+      canvasHeight: 360
+    });
+    fireEvent.load(image);
+
+    await waitFor(() => {
+      expect(screen.getByRole("group", { name: "Zoom controls" })).toBeTruthy();
+    });
+
+    setImageRect(image, {
+      width: 100,
+      height: 100,
+      left: 0,
+      top: 0,
+      canvasWidth: 100,
+      canvasHeight: 100
+    });
+    fireEvent.load(image);
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "Zoom controls" })).toBeNull();
+    });
+
+    setImageRect(image, {
+      width: 120,
+      height: 120,
+      left: 120,
+      top: 60,
+      canvasWidth: 520,
+      canvasHeight: 360
+    });
+    fireEvent.load(image);
+    await waitFor(() => {
+      expect(screen.getByRole("group", { name: "Zoom controls" })).toBeTruthy();
+    });
+  });
+
+  it("keeps forced stacked mode stable when all annotations are removed", async () => {
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]
+    });
+
+    await screen.findByDisplayValue("Only note");
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image, {
+      width: 100,
+      height: 100,
+      left: 0,
+      top: 0,
+      canvasWidth: 100,
+      canvasHeight: 100
+    });
+    fireEvent.load(image);
+
+    await waitFor(() => {
+      expect(getFloatingCardLayer().className).toContain("floating-card-layer-stacked");
+    });
+
+    const card = getCardByCommentValue("Only note");
+    const deleteButton = card.querySelector<HTMLButtonElement>(".comment-delete");
+    if (!deleteButton) {
+      throw new Error("Delete button not found");
+    }
+
+    fireEvent.click(deleteButton);
+    fireEvent.animationEnd(card, { animationName: "card-out" });
+
+    await waitFor(() => {
+      expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+      expect(getFloatingCardLayer().className).toContain("floating-card-layer-stacked");
+    });
+  });
+
+  it("keeps marker hide behavior correct across forced-stacked and recovery transitions", async () => {
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]
+    });
+
+    const marker = await screen.findByLabelText("Annotation 1");
+    fireEvent.click(marker);
+    fireEvent.click(screen.getByLabelText("Hide comments"));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Annotation 1").className).toContain("marker-selected");
+      expect(screen.getByDisplayValue("Only note")).toBeTruthy();
+    });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image, {
+      width: 100,
+      height: 100,
+      left: 0,
+      top: 0,
+      canvasWidth: 100,
+      canvasHeight: 100
+    });
+    fireEvent.load(image);
+    await waitFor(() => {
+      expect(getFloatingCardLayer().className).toContain("floating-card-layer-stacked");
+    });
+
+    setImageRect(image, {
+      width: 120,
+      height: 120,
+      left: 120,
+      top: 60,
+      canvasWidth: 520,
+      canvasHeight: 360
+    });
+    fireEvent.load(image);
+    await waitFor(() => {
+      expect(getFloatingCardLayer().className).not.toContain("floating-card-layer-stacked");
+      expect(screen.getByLabelText("Annotation 1").className).toContain("marker-selected");
+    });
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Annotation 1")).toBeNull();
+      expect(screen.queryByDisplayValue("Only note")).toBeNull();
     });
   });
 
@@ -990,6 +1192,62 @@ describe("App interactions", () => {
 
     await waitFor(() => {
       expect(screen.getByLabelText("Reset zoom").textContent).toBe("100%");
+    });
+  });
+
+  it("switching images clears forced stacked mode and retries layout on the new image", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": [{ id: "b-1", x: 30, y: 30, comment: "Bravo note" }]
+      }
+    });
+
+    await screen.findByDisplayValue("Alpha note");
+    const alphaImage = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(alphaImage, {
+      width: 100,
+      height: 100,
+      left: 0,
+      top: 0,
+      canvasWidth: 100,
+      canvasHeight: 100
+    });
+    fireEvent.load(alphaImage);
+
+    await waitFor(() => {
+      expect(getFloatingCardLayer().className).toContain("floating-card-layer-stacked");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+    await screen.findByDisplayValue("Bravo note");
+
+    const bravoImage = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(bravoImage, {
+      width: 120,
+      height: 120,
+      left: 120,
+      top: 60,
+      canvasWidth: 520,
+      canvasHeight: 360
+    });
+    fireEvent.load(bravoImage);
+
+    await waitFor(() => {
+      expect(getFloatingCardLayer().className).not.toContain("floating-card-layer-stacked");
+      expect(screen.getByRole("group", { name: "Zoom controls" })).toBeTruthy();
     });
   });
 

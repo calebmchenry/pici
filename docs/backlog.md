@@ -26,6 +26,8 @@ Unimplemented features from [INTENT.md](./INTENT.md).
 - [x] **Keyboard shortcuts** — `Escape` to cancel placement, `Delete`/`Backspace` to remove selected annotation, arrow keys to nudge by 1px.
 - [x] **Toggle comment visibility** — Icon/button to show/hide all comment cards.
 - [x] **Delete annotation** — Small delete icon on each comment card.
+- [x] `#zoom-controls-off-image` **Zoom controls outside image** — Move zoom controls off the image. They should live in the surrounding canvas/toolbar area, not overlay the picture.
+- [x] `#hide-markers-with-comments` **Hide markers when comments hidden** — The toggle comment visibility button should also hide markers. A freshly placed marker should remain visible until it loses focus, then disappear if the hide toggle is active.
 
 ## Web App — Look & Feel
 
@@ -34,6 +36,7 @@ Unimplemented features from [INTENT.md](./INTENT.md).
 - [x] **Pulse animation** — Subtle pulse when a new marker is placed.
 - [x] **Smooth transitions** — Markers and cards animate in; overall feel of a lightweight design tool.
 - [x] **Card reflow** — Comment cards float near their marker but reflow to avoid overlap and off-screen clipping.
+- [x] `#cards-off-image` **Cards outside image** — Comment cards must not overlap the displayed image. Position cards in the surrounding canvas area outside the image bounds.
 - [x] **Directory sidebar** — Slim left sidebar with image thumbnails and filenames when opened on a directory.
 
 ## Schema & Data

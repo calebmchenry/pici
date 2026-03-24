@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ImageCanvas, type ImageCanvasZoomActions } from "./components/ImageCanvas";
+import {
+  ImageCanvas,
+  type CanvasGeometry,
+  type ImageCanvasZoomActions
+} from "./components/ImageCanvas";
 import { CommentCard } from "./components/CommentCard";
 import { DirectorySidebar } from "./components/DirectorySidebar";
 import { SaveIndicator } from "./components/SaveIndicator";
@@ -14,11 +18,10 @@ import { getAnnotations, getMeta, getSession } from "./lib/api";
 import type { Annotation, Meta, SessionInfo } from "./types";
 
 const COMMENT_HISTORY_DEBOUNCE_MS = 500;
-
-interface ImageBounds {
-  width: number;
-  height: number;
-}
+const EMPTY_GEOMETRY: CanvasGeometry = {
+  canvasBounds: { left: 0, top: 0, width: 0, height: 0 },
+  imageRect: { left: 0, top: 0, width: 0, height: 0 }
+};
 
 interface ExitingCard {
   annotation: Annotation;
@@ -45,6 +48,19 @@ function readStackedLayout(): boolean {
   return window.matchMedia("(max-width: 960px)").matches;
 }
 
+function sameGeometry(a: CanvasGeometry, b: CanvasGeometry): boolean {
+  return (
+    a.canvasBounds.left === b.canvasBounds.left &&
+    a.canvasBounds.top === b.canvasBounds.top &&
+    a.canvasBounds.width === b.canvasBounds.width &&
+    a.canvasBounds.height === b.canvasBounds.height &&
+    a.imageRect.left === b.imageRect.left &&
+    a.imageRect.top === b.imageRect.top &&
+    a.imageRect.width === b.imageRect.width &&
+    a.imageRect.height === b.imageRect.height
+  );
+}
+
 export function App() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [selectedImagePath, setSelectedImagePath] = useState<string | null>(null);
@@ -62,7 +78,7 @@ export function App() {
   const [isStackedLayout, setIsStackedLayout] = useState(readStackedLayout);
   const [exitingCards, setExitingCards] = useState<Record<string, ExitingCard>>({});
   const [enteringCardIds, setEnteringCardIds] = useState<Record<string, true>>({});
-  const [imageBounds, setImageBounds] = useState<ImageBounds>({ width: 0, height: 0 });
+  const [canvasGeometry, setCanvasGeometry] = useState<CanvasGeometry>(EMPTY_GEOMETRY);
   const [layoutTick, setLayoutTick] = useState(0);
   const [cardLayout, setCardLayout] = useState<Record<string, PositionedCard>>({});
 
@@ -101,7 +117,7 @@ export function App() {
     setExitingCards({});
     setEnteringCardIds({});
     setCardLayout({});
-    setImageBounds({ width: 0, height: 0 });
+    setCanvasGeometry(EMPTY_GEOMETRY);
     setImageUnavailable(false);
     setStaleDismissed(false);
     setLoadError(null);
@@ -259,6 +275,11 @@ export function App() {
       cardResizeObserverRef.current = null;
     };
   }, [queueLayoutTick]);
+
+  useEffect(() => {
+    cardSizeByIdRef.current = {};
+    queueLayoutTick();
+  }, [isStackedLayout, queueLayoutTick]);
 
   const handleImageSelect = useCallback(
     (path: string) => {
@@ -483,28 +504,64 @@ export function App() {
     return [...activeCards, ...exitCards];
   }, [annotations, exitingCards]);
 
+  const isAnnotationVisible = useCallback(
+    (annotationId: string) => {
+      if (commentsVisible) {
+        return true;
+      }
+
+      return (
+        annotationId === selectedAnnotationId ||
+        annotationId === pendingPlacementId ||
+        annotationId === newestAnnotationId
+      );
+    },
+    [commentsVisible, newestAnnotationId, pendingPlacementId, selectedAnnotationId]
+  );
+
+  const visibleMarkerIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const annotation of annotations) {
+      if (isAnnotationVisible(annotation.id)) {
+        ids.add(annotation.id);
+      }
+    }
+    return ids;
+  }, [annotations, isAnnotationVisible]);
+
+  const cardsInView = useMemo(
+    () => cardsToRender.filter((card) => isAnnotationVisible(card.annotation.id)),
+    [cardsToRender, isAnnotationVisible]
+  );
+
   useEffect(() => {
-    if (!meta || imageBounds.width <= 0 || imageBounds.height <= 0 || cardsToRender.length === 0) {
+    if (
+      !meta ||
+      isStackedLayout ||
+      cardsInView.length === 0 ||
+      canvasGeometry.canvasBounds.width <= 0 ||
+      canvasGeometry.canvasBounds.height <= 0 ||
+      canvasGeometry.imageRect.width <= 0 ||
+      canvasGeometry.imageRect.height <= 0
+    ) {
       setCardLayout({});
       return;
     }
 
-    const anchors = cardsToRender.map(({ annotation }) => ({
+    const anchors = cardsInView.map(({ annotation }) => ({
       id: annotation.id,
-      x: (annotation.x / meta.width) * imageBounds.width,
-      y: (annotation.y / meta.height) * imageBounds.height
+      x: canvasGeometry.imageRect.left + (annotation.x / meta.width) * canvasGeometry.imageRect.width,
+      y: canvasGeometry.imageRect.top + (annotation.y / meta.height) * canvasGeometry.imageRect.height
     }));
 
-    const nextLayout = layoutCommentCards(anchors, cardSizeByIdRef.current, imageBounds, {
+    const nextLayout = layoutCommentCards(anchors, cardSizeByIdRef.current, canvasGeometry, {
       minGap: 14,
       defaultCardSize: { width: 250, height: 130 }
     });
     setCardLayout(nextLayout);
   }, [
-    cardsToRender,
-    commentsVisible,
-    imageBounds.height,
-    imageBounds.width,
+    canvasGeometry,
+    cardsInView,
     isStackedLayout,
     layoutTick,
     meta
@@ -641,7 +698,7 @@ export function App() {
     }
   }, [commentsVisible]);
 
-  const cardLayer = cardsToRender.map((card) => {
+  const cardLayer = cardsInView.map((card) => {
     const isExiting = card.isExiting;
     const isEntering = Boolean(enteringCardIds[card.annotation.id]) && !isExiting;
     const layout = cardLayout[card.annotation.id];
@@ -751,7 +808,7 @@ export function App() {
             newestAnnotationId={newestAnnotationId}
             selectedId={selectedAnnotationId}
             hoveredId={hoveredAnnotationId}
-            commentsVisible={commentsVisible}
+            visibleMarkerIds={visibleMarkerIds}
             isStackedLayout={isStackedLayout}
             emptyStateVisible={annotations.length === 0}
             cards={cardLayer}
@@ -759,16 +816,14 @@ export function App() {
             onSelectAnnotation={setSelectedAnnotationId}
             onHoverAnnotation={setHoveredAnnotationId}
             onMarkerAnimationEnd={(id) => setNewestAnnotationId((current) => (current === id ? null : current))}
-            onImageBoundsChange={(width, height) => {
-              const nextWidth = Math.round(width);
-              const nextHeight = Math.round(height);
-              setImageBounds((current) => {
-                if (current.width === nextWidth && current.height === nextHeight) {
+            onGeometryChange={(nextGeometry) => {
+              setCanvasGeometry((current) => {
+                if (sameGeometry(current, nextGeometry)) {
                   return current;
                 }
-                return { width: nextWidth, height: nextHeight };
+                queueLayoutTick();
+                return nextGeometry;
               });
-              queueLayoutTick();
             }}
             onImageError={() => setImageUnavailable(true)}
             onZoomActionsChange={handleZoomActionsChange}

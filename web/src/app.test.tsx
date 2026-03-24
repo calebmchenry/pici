@@ -22,6 +22,8 @@ const DEFAULT_SESSION: SessionInfo = {
   initialImage: "sample.png"
 };
 
+let mediaQueryListMock: MediaQueryList | null = null;
+
 interface RenderOptions {
   annotations?: Annotation[];
   meta?: Meta;
@@ -136,6 +138,7 @@ function setupBrowserMocks() {
       return true;
     }
   };
+  mediaQueryListMock = mediaQueryList;
   vi.stubGlobal("matchMedia", vi.fn().mockReturnValue(mediaQueryList));
 }
 
@@ -163,18 +166,26 @@ function getCardByCommentValue(comment: string): HTMLElement {
   return card as HTMLElement;
 }
 
-function setImageRect(image: HTMLImageElement, width = 100, height = 100) {
-  vi.spyOn(image, "getBoundingClientRect").mockReturnValue({
-    x: 0,
-    y: 0,
-    left: 0,
-    top: 0,
-    right: width,
-    bottom: height,
-    width,
-    height,
-    toJSON: () => ({})
-  } as DOMRect);
+interface ImageRectOptions {
+  width?: number;
+  height?: number;
+  left?: number;
+  top?: number;
+  canvasWidth?: number;
+  canvasHeight?: number;
+  canvasLeft?: number;
+  canvasTop?: number;
+}
+
+function setImageRect(image: HTMLImageElement, options: ImageRectOptions = {}) {
+  const width = options.width ?? 100;
+  const height = options.height ?? 100;
+  const left = options.left ?? 0;
+  const top = options.top ?? 0;
+  const canvasWidth = options.canvasWidth ?? width;
+  const canvasHeight = options.canvasHeight ?? height;
+  const canvasLeft = options.canvasLeft ?? 0;
+  const canvasTop = options.canvasTop ?? 0;
 
   Object.defineProperty(image, "offsetWidth", {
     configurable: true,
@@ -189,13 +200,54 @@ function setImageRect(image: HTMLImageElement, width = 100, height = 100) {
   if (!viewport) {
     throw new Error("Zoom viewport not found");
   }
+
+  const canvas = image.closest(".image-wrap") as HTMLElement | null;
+  if (!canvas) {
+    throw new Error("Canvas root not found");
+  }
+
+  vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+    x: canvasLeft,
+    y: canvasTop,
+    left: canvasLeft,
+    top: canvasTop,
+    right: canvasLeft + canvasWidth,
+    bottom: canvasTop + canvasHeight,
+    width: canvasWidth,
+    height: canvasHeight,
+    toJSON: () => ({})
+  } as DOMRect);
+
+  vi.spyOn(image, "getBoundingClientRect").mockImplementation(() => {
+    const stage = image.closest(".image-stage") as HTMLElement | null;
+    const transform = stage?.style.transform ?? "";
+    const match = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(transform);
+    const panX = match ? Number(match[1]) : 0;
+    const panY = match ? Number(match[2]) : 0;
+    const scale = match ? Number(match[3]) : 1;
+    const renderedWidth = width * scale;
+    const renderedHeight = height * scale;
+
+    return {
+      x: left + panX,
+      y: top + panY,
+      left: left + panX,
+      top: top + panY,
+      right: left + panX + renderedWidth,
+      bottom: top + panY + renderedHeight,
+      width: renderedWidth,
+      height: renderedHeight,
+      toJSON: () => ({})
+    } as DOMRect;
+  });
+
   vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({
-    x: 0,
-    y: 0,
-    left: 0,
-    top: 0,
-    right: width,
-    bottom: height,
+    x: left,
+    y: top,
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
     width,
     height,
     toJSON: () => ({})
@@ -231,6 +283,7 @@ describe("App interactions", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+    mediaQueryListMock = null;
     cleanup();
   });
 
@@ -355,6 +408,110 @@ describe("App interactions", () => {
 
     const card = document.querySelector<HTMLElement>("[data-annotation-id]");
     expect(card?.dataset.annotationId).toMatch(/^[0-9a-f]{6}$/);
+  });
+
+  it("updates card layout geometry after zoom and image-position changes", async () => {
+    await renderApp({
+      annotations: [{ id: "a-1", x: 40, y: 40, comment: "Track me" }]
+    });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image, {
+      width: 240,
+      height: 160,
+      left: 180,
+      top: 80,
+      canvasWidth: 700,
+      canvasHeight: 420
+    });
+
+    const card = getCardByCommentValue("Track me");
+    await waitFor(() => {
+      expect(card.style.left).not.toBe("0px");
+    });
+    const initialLeft = card.style.left;
+
+    fireEvent.click(screen.getByLabelText("Zoom in"));
+    await waitFor(() => {
+      expect(card.style.left).not.toBe(initialLeft);
+    });
+    const afterZoomLeft = card.style.left;
+
+    setImageRect(image, {
+      width: 240,
+      height: 160,
+      left: 220,
+      top: 110,
+      canvasWidth: 700,
+      canvasHeight: 420
+    });
+    fireEvent.load(image);
+
+    await waitFor(() => {
+      expect(card.style.left).not.toBe(afterZoomLeft);
+    });
+  });
+
+  it("renders zoom controls outside the zoom viewport and keeps them functional", async () => {
+    await renderApp({ annotations: [] });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+
+    const viewport = document.querySelector(".zoom-viewport");
+    const zoomControls = screen.getByRole("group", { name: "Zoom controls" });
+    if (!viewport) {
+      throw new Error("Zoom viewport not found");
+    }
+
+    expect(viewport.contains(zoomControls)).toBe(false);
+
+    fireEvent.click(screen.getByLabelText("Zoom in"));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Reset zoom").textContent).toBe("125%");
+    });
+
+    fireEvent.keyDown(document, { key: "=", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByLabelText("Reset zoom").textContent).toBe("156%");
+    });
+
+    fireEvent.keyDown(document, { key: "0", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByLabelText("Reset zoom").textContent).toBe("100%");
+    });
+  });
+
+  it("places a newly created card outside the rendered image bounds on zoomed images", async () => {
+    await renderApp({ annotations: [] });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image, {
+      width: 240,
+      height: 160,
+      left: 180,
+      top: 80,
+      canvasWidth: 700,
+      canvasHeight: 420
+    });
+
+    fireEvent.click(screen.getByLabelText("Zoom in"));
+    fireEvent.click(image, { clientX: 250, clientY: 150 });
+    await screen.findByLabelText("Annotation 1");
+    const card = getCardByAnnotationId("000001");
+
+    await waitFor(() => {
+      const canvas = image.closest(".image-wrap") as HTMLElement | null;
+      if (!canvas) {
+        throw new Error("Canvas root not found");
+      }
+
+      const cardLeft = Number.parseFloat(card.style.left);
+      const imageRect = image.getBoundingClientRect();
+      const canvasRect = canvas.getBoundingClientRect();
+      const imageRight = imageRect.right - canvasRect.left;
+      expect(cardLeft).toBeGreaterThanOrEqual(imageRight + 14);
+    });
   });
 
   it("Escape deletes a pending annotation placement immediately", async () => {
@@ -548,39 +705,88 @@ describe("App interactions", () => {
     });
   });
 
-  it("toggles comment visibility while keeping markers active", async () => {
+  it("hides settled cards and markers when comments are hidden", async () => {
     await renderApp({
       annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]
     });
 
     const image = screen.getByAltText("Target annotation") as HTMLImageElement;
     setImageRect(image);
-    fireEvent.click(screen.getByLabelText("Zoom in"));
+
+    await screen.findByLabelText("Annotation 1");
+    expect(screen.getByDisplayValue("Only note")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Hide comments"));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Show comments").getAttribute("aria-pressed")).toBe("false");
+      expect(screen.queryByDisplayValue("Only note")).toBeNull();
+      expect(screen.queryByLabelText("Annotation 1")).toBeNull();
+    });
+  });
+
+  it("keeps the active marker and card visible while comments are hidden", async () => {
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]
+    });
 
     const marker = await screen.findByLabelText("Annotation 1");
-    const commentCard = getCardByCommentValue("Only note");
-    fireEvent.mouseEnter(commentCard);
-    await waitFor(() => {
-      expect(marker.className).toContain("marker-hovered");
-    });
+    fireEvent.click(marker);
+    fireEvent.click(screen.getByLabelText("Hide comments"));
 
-    const toggle = screen.getByLabelText("Hide comments");
-    const layer = document.querySelector(".floating-card-layer");
-    if (!layer) {
-      throw new Error("Floating card layer not found");
-    }
-
-    fireEvent.click(toggle);
-
-    await waitFor(() => {
-      expect(layer.className).toContain("floating-card-layer-hidden");
-      expect(screen.getByLabelText("Show comments").getAttribute("aria-pressed")).toBe("false");
-      expect(screen.getByLabelText("Annotation 1").className).not.toContain("marker-hovered");
-    });
-
-    fireEvent.click(screen.getByLabelText("Annotation 1"));
     await waitFor(() => {
       expect(screen.getByLabelText("Annotation 1").className).toContain("marker-selected");
+      expect(screen.getByDisplayValue("Only note")).toBeTruthy();
+    });
+  });
+
+  it("hides the active marker and card after Escape when comments stay hidden", async () => {
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Only note" }]
+    });
+
+    fireEvent.click(await screen.findByLabelText("Annotation 1"));
+    fireEvent.click(screen.getByLabelText("Hide comments"));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Annotation 1")).toBeTruthy();
+      expect(screen.getByDisplayValue("Only note")).toBeTruthy();
+    });
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Annotation 1")).toBeNull();
+      expect(screen.queryByDisplayValue("Only note")).toBeNull();
+    });
+  });
+
+  it("keeps pending placement visible while hidden and hidden markers do not intercept clicks", async () => {
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Settled note" }]
+    });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+    fireEvent.click(screen.getByLabelText("Hide comments"));
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Annotation 1")).toBeNull();
+      expect(screen.queryByDisplayValue("Settled note")).toBeNull();
+    });
+
+    fireEvent.click(image, { clientX: 60, clientY: 60 });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Annotation 2")).toBeTruthy();
+      expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    });
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Annotation 2")).toBeNull();
+      expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+      expect(screen.queryByLabelText("Annotation 1")).toBeNull();
     });
   });
 
@@ -643,6 +849,27 @@ describe("App interactions", () => {
     await waitFor(() => {
       expect(screen.queryByText("Click anywhere on the image to place your first marker.")).toBeNull();
     });
+  });
+
+  it("keeps stacked/mobile layout behavior after the card refactor", async () => {
+    if (!mediaQueryListMock) {
+      throw new Error("Media query mock unavailable");
+    }
+    const media = mediaQueryListMock as { matches: boolean };
+    media.matches = true;
+
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Stacked note" }]
+    });
+
+    const layer = document.querySelector(".floating-card-layer");
+    if (!layer) {
+      throw new Error("Floating card layer not found");
+    }
+
+    expect(layer.className).toContain("floating-card-layer-stacked");
+    expect(getCardByCommentValue("Stacked note").className).toContain("comment-card-stacked");
+    expect(screen.queryByRole("group", { name: "Zoom controls" })).toBeNull();
   });
 
   it("shows the directory sidebar in directory mode", async () => {

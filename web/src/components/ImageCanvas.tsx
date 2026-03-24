@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef } from "preact/hooks";
 import type { ComponentChildren, CSSProperties } from "preact";
 import { screenToImage } from "../lib/coordinates";
 import { useZoomPan, type ZoomPanActions } from "../hooks/useZoomPan";
@@ -6,6 +6,21 @@ import { ZoomControls } from "./ZoomControls";
 import type { Annotation } from "../types";
 
 export interface ImageCanvasZoomActions extends ZoomPanActions {}
+
+export interface CanvasGeometry {
+  canvasBounds: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  };
+  imageRect: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  };
+}
 
 interface ImageCanvasProps {
   imageSrc: string;
@@ -15,7 +30,7 @@ interface ImageCanvasProps {
   newestAnnotationId: string | null;
   selectedId: string | null;
   hoveredId: string | null;
-  commentsVisible: boolean;
+  visibleMarkerIds: Set<string>;
   isStackedLayout: boolean;
   emptyStateVisible: boolean;
   cards: ComponentChildren;
@@ -23,7 +38,7 @@ interface ImageCanvasProps {
   onSelectAnnotation: (id: string) => void;
   onHoverAnnotation: (id: string | null) => void;
   onMarkerAnimationEnd: (id: string) => void;
-  onImageBoundsChange: (width: number, height: number) => void;
+  onGeometryChange: (geometry: CanvasGeometry) => void;
   onImageError: () => void;
   onZoomActionsChange?: (actions: ImageCanvasZoomActions | null) => void;
 }
@@ -34,6 +49,7 @@ function classNames(...values: Array<string | false>): string {
 
 export function ImageCanvas(props: ImageCanvasProps) {
   const imageRef = useRef<HTMLImageElement>(null);
+  const canvasRootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<number | null>(null);
 
@@ -64,35 +80,52 @@ export function ImageCanvas(props: ImageCanvasProps) {
     };
   }, [props.onZoomActionsChange, zoomEnabled, zoomPan.resetZoom, zoomPan.zoomIn, zoomPan.zoomOut]);
 
-  const emitImageBounds = () => {
+  const emitGeometry = useCallback(() => {
     const image = imageRef.current;
-    if (!image) {
+    const canvasRoot = canvasRootRef.current;
+    if (!image || !canvasRoot) {
       return;
     }
 
-    props.onImageBoundsChange(image.offsetWidth, image.offsetHeight);
-  };
+    const canvasRect = canvasRoot.getBoundingClientRect();
+    const imageRect = image.getBoundingClientRect();
+    props.onGeometryChange({
+      canvasBounds: {
+        left: 0,
+        top: 0,
+        width: Math.round(canvasRect.width),
+        height: Math.round(canvasRect.height)
+      },
+      imageRect: {
+        left: Math.round(imageRect.left - canvasRect.left),
+        top: Math.round(imageRect.top - canvasRect.top),
+        width: Math.round(imageRect.width),
+        height: Math.round(imageRect.height)
+      }
+    });
+  }, [props.onGeometryChange]);
 
-  const scheduleBoundsUpdate = () => {
+  const scheduleGeometryUpdate = useCallback(() => {
     if (frameRef.current !== null) {
       return;
     }
     frameRef.current = window.requestAnimationFrame(() => {
       frameRef.current = null;
-      emitImageBounds();
+      emitGeometry();
     });
-  };
+  }, [emitGeometry]);
 
   useEffect(() => {
-    emitImageBounds();
+    emitGeometry();
 
     const image = imageRef.current;
-    if (!image) {
+    const canvasRoot = canvasRootRef.current;
+    if (!image || !canvasRoot) {
       return;
     }
 
     if (typeof ResizeObserver === "undefined") {
-      const handleResize = () => emitImageBounds();
+      const handleResize = () => emitGeometry();
       window.addEventListener("resize", handleResize);
       return () => {
         window.removeEventListener("resize", handleResize);
@@ -100,14 +133,19 @@ export function ImageCanvas(props: ImageCanvasProps) {
     }
 
     const observer = new ResizeObserver(() => {
-      scheduleBoundsUpdate();
+      scheduleGeometryUpdate();
     });
     observer.observe(image);
+    observer.observe(canvasRoot);
 
     return () => {
       observer.disconnect();
     };
-  }, [props.naturalWidth, props.naturalHeight]);
+  }, [emitGeometry, props.imageSrc, props.naturalHeight, props.naturalWidth, scheduleGeometryUpdate]);
+
+  useEffect(() => {
+    scheduleGeometryUpdate();
+  }, [scheduleGeometryUpdate, zoomPan.panX, zoomPan.panY, zoomPan.scale]);
 
   useEffect(() => {
     return () => {
@@ -146,15 +184,14 @@ export function ImageCanvas(props: ImageCanvasProps) {
   const stageStyle = useMemo(
     () =>
       ({
-        transform: `translate(${zoomPan.panX}px, ${zoomPan.panY}px) scale(${zoomPan.scale})`,
-        "--zoom-scale": `${zoomPan.scale}`
+        transform: `translate(${zoomPan.panX}px, ${zoomPan.panY}px) scale(${zoomPan.scale})`
       }) as CSSProperties,
     [zoomPan.panX, zoomPan.panY, zoomPan.scale]
   );
 
   return (
     <section className="image-canvas">
-      <div className="image-wrap">
+      <div ref={canvasRootRef} className="image-wrap">
         <div
           ref={viewportRef}
           className={classNames(
@@ -182,11 +219,15 @@ export function ImageCanvas(props: ImageCanvasProps) {
               src={props.imageSrc}
               alt="Target annotation"
               onClick={handleImageClick}
-              onLoad={emitImageBounds}
+              onLoad={scheduleGeometryUpdate}
               onError={props.onImageError}
             />
             <ol className="marker-layer">
               {props.annotations.map((annotation, index) => {
+                if (!props.visibleMarkerIds.has(annotation.id)) {
+                  return null;
+                }
+
                 const markerStyle = {
                   left: `${(annotation.x / props.naturalWidth) * 100}%`,
                   top: `${(annotation.y / props.naturalHeight) * 100}%`,
@@ -225,30 +266,27 @@ export function ImageCanvas(props: ImageCanvasProps) {
                 );
               })}
             </ol>
-            <div
-              className={classNames(
-                "floating-card-layer",
-                !props.commentsVisible && "floating-card-layer-hidden",
-                props.isStackedLayout && "floating-card-layer-stacked"
-              )}
-            >
-              {props.cards}
-            </div>
           </div>
 
           {props.emptyStateVisible ? (
             <p className="canvas-empty-state">Click anywhere on the image to place your first marker.</p>
           ) : null}
+        </div>
 
-          {zoomEnabled ? (
+        <div className={classNames("floating-card-layer", props.isStackedLayout && "floating-card-layer-stacked")}>
+          {props.cards}
+        </div>
+
+        {zoomEnabled ? (
+          <div className="canvas-chrome-controls">
             <ZoomControls
               scale={zoomPan.scale}
               onZoomIn={zoomPan.zoomIn}
               onZoomOut={zoomPan.zoomOut}
               onResetZoom={zoomPan.resetZoom}
             />
-          ) : null}
-        </div>
+          </div>
+        ) : null}
       </div>
     </section>
   );

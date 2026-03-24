@@ -74,7 +74,7 @@ describe("nudge", () => {
   });
 
   it("clamps to the right edge", () => {
-    expect(nudge(100, 50, 1, 0, 100, 100)).toEqual({ x: 100, y: 50 });
+    expect(nudge(99, 50, 1, 0, 100, 100)).toEqual({ x: 99, y: 50 });
   });
 
   it("clamps to the top edge", () => {
@@ -82,6 +82,10 @@ describe("nudge", () => {
   });
 
   it("clamps to the bottom edge", () => {
-    expect(nudge(50, 100, 0, 1, 100, 100)).toEqual({ x: 50, y: 100 });
+    expect(nudge(50, 99, 0, 1, 100, 100)).toEqual({ x: 50, y: 99 });
+  });
+
+  it("clamps coordinates to width-1 and height-1 at boundaries", () => {
+    expect(nudge(100, 100, 0, 0, 100, 100)).toEqual({ x: 99, y: 99 });
   });
 });

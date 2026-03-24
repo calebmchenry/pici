@@ -78,8 +78,10 @@ export function nudge(
   width: number,
   height: number
 ): Point {
+  const maxX = Math.max(0, width - 1);
+  const maxY = Math.max(0, height - 1);
   return {
-    x: Math.max(0, Math.min(width, x + dx)),
-    y: Math.max(0, Math.min(height, y + dy))
+    x: Math.max(0, Math.min(maxX, x + dx)),
+    y: Math.max(0, Math.min(maxY, y + dy))
   };
 }

@@ -265,17 +265,20 @@ body {
 }
 
 .image-wrap {
-  width: fit-content;
-  max-width: 100%;
-  max-height: calc(70vh - 2rem);
+  position: relative;
+  width: min(100%, 1180px);
+  height: clamp(430px, 70vh, 760px);
+  display: grid;
+  place-items: center;
+  padding: 1rem 1rem 3.85rem;
 }
 
 .zoom-viewport {
   position: relative;
   display: inline-block;
   overflow: hidden;
-  max-width: 100%;
-  max-height: calc(70vh - 2rem);
+  max-width: clamp(320px, calc(100% - 20rem), 100%);
+  max-height: calc(100% - 1rem);
   touch-action: manipulation;
 }
 
@@ -294,7 +297,7 @@ body {
 .image-stage {
   position: relative;
   max-width: 100%;
-  max-height: calc(70vh - 2rem);
+  max-height: 100%;
   transform-origin: 0 0;
   will-change: transform;
   overflow: visible;
@@ -307,7 +310,7 @@ body {
 .target-image {
   display: block;
   max-width: 100%;
-  max-height: calc(70vh - 2rem);
+  max-height: calc(70vh - 8rem);
   border-radius: 10px;
   box-shadow: 0 18px 45px rgba(0, 0, 0, 0.38);
   cursor: inherit;
@@ -410,18 +413,6 @@ body {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: 1;
-  transform: translateY(0);
-  transition: opacity 220ms ease, transform 220ms ease;
-}
-
-.floating-card-layer-hidden {
-  opacity: 0;
-  transform: translateY(-6px);
-}
-
-.floating-card-layer-hidden .comment-card {
-  pointer-events: none;
 }
 
 .comment-card {
@@ -433,8 +424,6 @@ body {
   padding: 0.62rem 0.66rem;
   cursor: pointer;
   pointer-events: auto;
-  transform: scale(calc(1 / var(--zoom-scale, 1)));
-  transform-origin: top left;
   transition:
     top 200ms ease,
     left 200ms ease,
@@ -570,10 +559,6 @@ body {
 }
 
 .zoom-controls {
-  position: absolute;
-  right: 0.85rem;
-  bottom: 0.85rem;
-  z-index: 4;
   display: flex;
   align-items: center;
   gap: 0.36rem;
@@ -582,6 +567,13 @@ body {
   border: 1px solid rgba(149, 160, 181, 0.28);
   background: rgba(39, 39, 44, 0.6);
   backdrop-filter: blur(6px);
+}
+
+.canvas-chrome-controls {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 4;
 }
 
 .zoom-control-button {
@@ -671,24 +663,39 @@ body {
     min-height: auto;
   }
 
+  .image-wrap {
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    display: block;
+  }
+
   .image-stage,
   .zoom-viewport,
   .target-image {
     max-height: 58vh;
   }
 
-  .zoom-controls {
+  .zoom-viewport {
+    max-width: 100%;
+  }
+
+  .canvas-chrome-controls {
     display: none;
   }
 
-  .floating-card-layer-stacked {
+  .floating-card-layer {
     position: static;
+    inset: auto;
     margin-top: 0.78rem;
+    pointer-events: auto;
+  }
+
+  .floating-card-layer-stacked {
     display: flex;
     flex-direction: column;
     gap: 0.7rem;
-    pointer-events: auto;
-    transform: translateY(0);
   }
 
   .floating-card-layer-stacked .comment-card {
@@ -698,13 +705,6 @@ body {
     width: min(100%, 560px);
     max-width: 100%;
     margin-inline: auto;
-  }
-
-  .floating-card-layer-stacked.floating-card-layer-hidden {
-    opacity: 0;
-    max-height: 0;
-    overflow: hidden;
-    margin-top: 0;
   }
 
   .canvas-empty-state {

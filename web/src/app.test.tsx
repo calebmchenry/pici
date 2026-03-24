@@ -33,6 +33,12 @@ interface RenderOptions {
   onPut?: (request: { path: string; annotations: Annotation[]; headers: Headers }) => Response | Promise<Response>;
 }
 
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T | PromiseLike<T>) => void;
+  reject: (reason?: unknown) => void;
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -99,6 +105,16 @@ function setupFetch(options: RenderOptions = {}) {
 
   vi.stubGlobal("fetch", fetchMock);
   return { fetchMock };
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((innerResolve, innerReject) => {
+    resolve = innerResolve;
+    reject = innerReject;
+  });
+  return { promise, resolve, reject };
 }
 
 function setupBrowserMocks() {
@@ -1462,6 +1478,231 @@ describe("App interactions", () => {
     const putURL = requestURL(putCalls[0][0]);
     expect(putURL.pathname).toBe("/api/annotations");
     expect(putURL.searchParams.get("path")).toBe("alpha.png");
+  });
+
+  it("in-flight save + image switch preserves the latest edits before navigation", async () => {
+    vi.useFakeTimers();
+    const firstSave = createDeferred<Response>();
+    const putRequests: Array<{ path: string; annotations: Annotation[] }> = [];
+
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      },
+      onPut: ({ annotations, path, headers }) => {
+        if (headers.get("X-PICI-Request") !== "true") {
+          return jsonResponse({ error: "missing required X-PICI-Request header" }, 403);
+        }
+        putRequests.push({
+          path,
+          annotations: annotations.map((annotation) => ({ ...annotation }))
+        });
+        if (putRequests.length === 1) {
+          return firstSave.promise;
+        }
+        return new Response(null, { status: 204 });
+      }
+    });
+
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Alpha edit 1" } });
+    await vi.advanceTimersByTimeAsync(900);
+
+    expect(putRequests).toHaveLength(1);
+    expect(putRequests[0]?.path).toBe("alpha.png");
+    expect(putRequests[0]?.annotations[0]?.comment).toBe("Alpha edit 1");
+
+    fireEvent.input(textarea, { target: { value: "Alpha edit 2" } });
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+
+    expect(selectedImagePathFromCanvas()).toBe("alpha.png");
+    expect(putRequests).toHaveLength(1);
+
+    firstSave.resolve(new Response(null, { status: 204 }));
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("bravo.png");
+    });
+    expect(putRequests).toHaveLength(2);
+    expect(putRequests[1]?.path).toBe("alpha.png");
+    expect(putRequests[1]?.annotations[0]?.comment).toBe("Alpha edit 2");
+  });
+
+  it("validation error payload blocks navigation and surfaces field details", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      },
+      onPut: ({ headers }) => {
+        if (headers.get("X-PICI-Request") !== "true") {
+          return jsonResponse({ error: "missing required X-PICI-Request header" }, 403);
+        }
+        return jsonResponse(
+          {
+            errors: [{ field: "annotations[0].x", message: "must be >= 0" }]
+          },
+          400
+        );
+      }
+    });
+
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Alpha note updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("alpha.png");
+      expect(screen.getByText("x: must be >= 0")).toBeTruthy();
+    });
+    expect(screen.queryByText("request failed (400)")).toBeNull();
+  });
+
+  it("multiple validation errors show a compact (+N more) summary", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      },
+      onPut: ({ headers }) => {
+        if (headers.get("X-PICI-Request") !== "true") {
+          return jsonResponse({ error: "missing required X-PICI-Request header" }, 403);
+        }
+        return jsonResponse(
+          {
+            errors: [
+              { field: "annotations[0].x", message: "must be >= 0" },
+              { field: "annotations[0].y", message: "must be >= 0" },
+              { field: "annotations[0].comment", message: "must be non-empty" }
+            ]
+          },
+          400
+        );
+      }
+    });
+
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Alpha note updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("alpha.png");
+      expect(screen.getByText("x: must be >= 0 (+2 more)")).toBeTruthy();
+    });
+  });
+
+  it("legacy error payload still surfaces the server-provided message", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      },
+      onPut: ({ headers }) => {
+        if (headers.get("X-PICI-Request") !== "true") {
+          return jsonResponse({ error: "missing required X-PICI-Request header" }, 403);
+        }
+        return jsonResponse({ error: "disk full" }, 500);
+      }
+    });
+
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Alpha note updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("alpha.png");
+      expect(screen.getByText("disk full")).toBeTruthy();
+    });
+  });
+
+  it("falls back to request status when save errors are not JSON", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      },
+      onPut: ({ headers }) => {
+        if (headers.get("X-PICI-Request") !== "true") {
+          return jsonResponse({ error: "missing required X-PICI-Request header" }, 403);
+        }
+        return new Response("validation backend unavailable", {
+          status: 502,
+          headers: {
+            "Content-Type": "text/plain"
+          }
+        });
+      }
+    });
+
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "Alpha note updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("alpha.png");
+      expect(screen.getByText("request failed (502)")).toBeTruthy();
+    });
   });
 
   it("failed flush blocks navigation and shows retry UI", async () => {

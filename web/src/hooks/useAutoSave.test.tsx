@@ -19,6 +19,12 @@ interface HarnessController {
   retry: () => Promise<boolean>;
 }
 
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T | PromiseLike<T>) => void;
+  reject: (reason?: unknown) => void;
+}
+
 let controller: HarnessController | null = null;
 
 const INITIAL: Annotation[] = [
@@ -59,6 +65,16 @@ function renderHarness(): HarnessController {
   controller = null;
   render(h(Harness));
   return getController();
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((innerResolve, innerReject) => {
+    resolve = innerResolve;
+    reject = innerReject;
+  });
+  return { promise, resolve, reject };
 }
 
 function updateAnnotation(comment: string) {
@@ -174,6 +190,91 @@ describe("useAutoSave", () => {
     resolveSave();
     const results = await Promise.all([flushA, flushB]);
     expect(results).toEqual([true, true]);
+    expect(putAnnotationsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("flush re-saves latest dirty snapshot after an in-flight save completes", async () => {
+    vi.useFakeTimers();
+    const firstSave = createDeferred<void>();
+    putAnnotationsMock
+      .mockImplementationOnce(() => firstSave.promise)
+      .mockResolvedValueOnce(undefined);
+    renderHarness();
+
+    updateAnnotation("updated once");
+    await vi.advanceTimersByTimeAsync(900);
+    expect(putAnnotationsMock).toHaveBeenCalledTimes(1);
+    expect(putAnnotationsMock).toHaveBeenNthCalledWith(
+      1,
+      [{ id: "a1", x: 1, y: 2, comment: "updated once" }],
+      "alpha.png"
+    );
+
+    updateAnnotation("updated twice");
+    let flushed = false;
+    let flushPromise: Promise<boolean> | null = null;
+    act(() => {
+      flushPromise = getController().flush();
+      void flushPromise?.then(() => {
+        flushed = true;
+      });
+    });
+    if (!flushPromise) {
+      throw new Error("flush promise not initialized");
+    }
+
+    await Promise.resolve();
+    expect(flushed).toBe(false);
+
+    firstSave.resolve();
+
+    const result = await flushPromise;
+    expect(result).toBe(true);
+    expect(putAnnotationsMock).toHaveBeenCalledTimes(2);
+    expect(putAnnotationsMock).toHaveBeenNthCalledWith(
+      2,
+      [{ id: "a1", x: 1, y: 2, comment: "updated twice" }],
+      "alpha.png"
+    );
+  });
+
+  it("flush resolves true immediately when there is no dirty state", async () => {
+    renderHarness();
+
+    const result = await flushNow();
+    expect(result).toBe(true);
+    expect(putAnnotationsMock).not.toHaveBeenCalled();
+  });
+
+  it("flush awaits in-flight save and does not issue a second request when no new edits exist", async () => {
+    vi.useFakeTimers();
+    const firstSave = createDeferred<void>();
+    putAnnotationsMock.mockImplementation(() => firstSave.promise);
+    renderHarness();
+
+    updateAnnotation("updated");
+    await vi.advanceTimersByTimeAsync(900);
+    expect(putAnnotationsMock).toHaveBeenCalledTimes(1);
+
+    let flushResolved = false;
+    let flushPromise: Promise<boolean> | null = null;
+    act(() => {
+      flushPromise = getController().flush();
+      void flushPromise?.then(() => {
+        flushResolved = true;
+      });
+    });
+    if (!flushPromise) {
+      throw new Error("flush promise not initialized");
+    }
+
+    await Promise.resolve();
+    expect(flushResolved).toBe(false);
+
+    firstSave.resolve();
+
+    const result = await flushPromise;
+    expect(result).toBe(true);
     expect(putAnnotationsMock).toHaveBeenCalledTimes(1);
   });
 

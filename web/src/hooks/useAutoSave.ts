@@ -121,7 +121,10 @@ export function useAutoSave(annotations: Annotation[], options: UseAutoSaveOptio
 
   const flush = useCallback(async () => {
     clearPendingSave();
-    return saveNow(false);
+    if (!dirtyRef.current && !inFlightRef.current) {
+      return true;
+    }
+    return saveNow(true);
   }, [clearPendingSave, saveNow]);
 
   const retry = useCallback(async () => {

@@ -26,3 +26,17 @@ export function clickToImageCoords(
     y: Math.round(((clickY - renderedRect.top) / renderedRect.height) * naturalHeight)
   };
 }
+
+export function nudge(
+  x: number,
+  y: number,
+  dx: number,
+  dy: number,
+  width: number,
+  height: number
+): Point {
+  return {
+    x: Math.max(0, Math.min(width, x + dx)),
+    y: Math.max(0, Math.min(height, y + dy))
+  };
+}

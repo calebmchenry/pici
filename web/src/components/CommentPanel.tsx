@@ -4,8 +4,12 @@ import type { Annotation } from "../types";
 interface CommentPanelProps {
   annotations: Annotation[];
   disabled?: boolean;
+  selectedAnnotationId: string | null;
+  hoveredAnnotationId: string | null;
   onCommentChange: (id: string, comment: string) => void;
   onDelete: (id: string) => void;
+  onSelectAnnotation: (id: string) => void;
+  onHoverAnnotation: (id: string | null) => void;
 }
 
 export function CommentPanel(props: CommentPanelProps) {
@@ -25,8 +29,13 @@ export function CommentPanel(props: CommentPanelProps) {
               annotation={annotation}
               index={index}
               disabled={props.disabled}
+              isSelected={annotation.id === props.selectedAnnotationId}
+              isHovered={annotation.id === props.hoveredAnnotationId}
               onCommentChange={props.onCommentChange}
               onDelete={props.onDelete}
+              onSelect={props.onSelectAnnotation}
+              onMouseEnter={() => props.onHoverAnnotation(annotation.id)}
+              onMouseLeave={() => props.onHoverAnnotation(null)}
             />
           ))}
         </div>

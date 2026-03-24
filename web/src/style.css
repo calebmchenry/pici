@@ -44,6 +44,12 @@ body {
   margin-bottom: 0.8rem;
 }
 
+.top-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
 .top-bar h1 {
   margin: 0;
   font-size: 1.5rem;
@@ -108,6 +114,10 @@ body {
   gap: 1rem;
 }
 
+.workspace--comments-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .image-canvas,
 .canvas-placeholder {
   min-height: 70vh;
@@ -152,6 +162,8 @@ body {
   position: absolute;
   width: 26px;
   height: 26px;
+  border: 0;
+  padding: 0;
   transform: translate(-50%, -50%);
   border-radius: 999px;
   display: grid;
@@ -163,11 +175,25 @@ body {
   box-shadow:
     0 0 0 2px rgba(20, 24, 35, 0.9),
     0 8px 18px rgba(255, 111, 87, 0.35);
-  transition: transform 160ms ease;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease;
 }
 
 .marker-new {
   animation: marker-pulse 360ms ease-out;
+}
+
+.marker-selected {
+  box-shadow:
+    0 0 0 2px rgba(20, 24, 35, 0.9),
+    0 0 0 3px rgba(255, 159, 90, 0.7),
+    0 8px 18px rgba(255, 111, 87, 0.35);
+  transform: translate(-50%, -50%) scale(1.15);
+}
+
+.marker-hovered {
+  filter: brightness(1.2);
 }
 
 @keyframes marker-pulse {
@@ -223,6 +249,16 @@ body {
   background: rgba(14, 16, 20, 0.32);
   padding: 0.6rem 0.65rem;
   animation: card-in 220ms ease-out;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.comment-card-selected {
+  border-color: rgba(255, 159, 90, 0.6);
+}
+
+.comment-card-hovered {
+  background: rgba(14, 16, 20, 0.5);
 }
 
 @keyframes card-in {
@@ -257,11 +293,26 @@ body {
 
 .comment-delete {
   border: 0;
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  padding: 0;
   background: transparent;
   color: #f9b8b8;
-  font-size: 0.78rem;
-  font-weight: 700;
+  transition: background 130ms ease, color 130ms ease;
   cursor: pointer;
+}
+
+.comment-delete:hover:not(:disabled) {
+  background: rgba(249, 184, 184, 0.16);
+  color: #ffd3d3;
+}
+
+.comment-delete svg {
+  width: 1rem;
+  height: 1rem;
 }
 
 .comment-delete:disabled {
@@ -289,6 +340,39 @@ body {
 .comment-input:focus {
   outline: 2px solid rgba(255, 159, 90, 0.55);
   border-color: transparent;
+}
+
+.visibility-toggle {
+  width: 2.1rem;
+  height: 2.1rem;
+  border: 0;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #ffd8bd;
+  background: rgba(255, 159, 90, 0.16);
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease, transform 130ms ease;
+}
+
+.visibility-toggle:hover {
+  background: rgba(255, 159, 90, 0.24);
+  color: #ffe6d3;
+}
+
+.visibility-toggle:active {
+  transform: translateY(1px);
+}
+
+.visibility-toggle[aria-pressed="false"] {
+  background: rgba(149, 160, 181, 0.18);
+  color: #bac4d8;
+}
+
+.visibility-toggle svg {
+  width: 1.15rem;
+  height: 1.15rem;
 }
 
 .empty-state {

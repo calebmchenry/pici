@@ -82,6 +82,54 @@ func TestLoadMalformedReturnsError(t *testing.T) {
 	}
 }
 
+func TestTryLoadMalformedReturnsEmptyFileAndError(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "broken.pici.json")
+	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+		t.Fatalf("write malformed file: %v", err)
+	}
+
+	got, loadError := TryLoad(path)
+	if got == nil {
+		t.Fatal("expected non-nil file")
+	}
+	if loadError == "" {
+		t.Fatal("expected load error")
+	}
+	if got.Width != 0 || got.Height != 0 {
+		t.Fatalf("expected zero dimensions on failure, got %dx%d", got.Width, got.Height)
+	}
+	if got.Annotations == nil {
+		t.Fatal("expected empty annotation slice, got nil")
+	}
+	if len(got.Annotations) != 0 {
+		t.Fatalf("expected no annotations on failure, got %d", len(got.Annotations))
+	}
+}
+
+func TestTryLoadMissingReturnsNoError(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "missing.pici.json")
+
+	got, loadError := TryLoad(path)
+	if got == nil {
+		t.Fatal("expected non-nil file")
+	}
+	if loadError != "" {
+		t.Fatalf("expected no error for missing file, got %q", loadError)
+	}
+	if got.Annotations == nil {
+		t.Fatal("expected empty annotation slice, got nil")
+	}
+	if len(got.Annotations) != 0 {
+		t.Fatalf("expected no annotations for missing file, got %d", len(got.Annotations))
+	}
+}
+
 func TestSaveAndRoundTrip(t *testing.T) {
 	t.Parallel()
 

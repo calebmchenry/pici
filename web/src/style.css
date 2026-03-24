@@ -704,6 +704,19 @@ body {
   color: #ffd9d9;
 }
 
+.annotation-warning-panel {
+  margin: 0.8rem 0;
+  padding: 0.8rem 1rem;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 159, 90, 0.35);
+  background: rgba(255, 159, 90, 0.16);
+}
+
+.annotation-warning-panel p {
+  margin: 0;
+  color: #ffe4cb;
+}
+
 @media (max-width: 960px) {
   .app-layout {
     display: block;

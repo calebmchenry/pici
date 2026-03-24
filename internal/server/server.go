@@ -177,19 +177,20 @@ func Handler(options SessionOptions) (http.Handler, error) {
 		}
 
 		annotationPath := annotationPathForImage(imagePath, relativePath, session.options.OutDir)
-		loaded, err := annotations.Load(annotationPath)
-		if err != nil {
-			writeServerError(w, fmt.Errorf("load annotations: %w", err))
-			return
-		}
+		loaded, annotationLoadError := annotations.TryLoad(annotationPath)
 
-		writeJSON(w, http.StatusOK, map[string]any{
+		response := map[string]any{
 			"image":        relativePath,
 			"width":        width,
 			"height":       height,
 			"storedWidth":  loaded.Width,
 			"storedHeight": loaded.Height,
-		})
+		}
+		if annotationLoadError != "" {
+			response["annotationLoadError"] = annotationLoadError
+		}
+
+		writeJSON(w, http.StatusOK, response)
 	})
 
 	mux.HandleFunc("/api/annotations", func(w http.ResponseWriter, r *http.Request) {
@@ -209,15 +210,15 @@ func Handler(options SessionOptions) (http.Handler, error) {
 
 		switch r.Method {
 		case http.MethodGet:
-			loaded, err := annotations.Load(annotationPath)
-			if err != nil {
-				writeServerError(w, fmt.Errorf("load annotations: %w", err))
-				return
+			loaded, annotationLoadError := annotations.TryLoad(annotationPath)
+			response := map[string]any{
+				"annotations": loaded.Annotations,
+			}
+			if annotationLoadError != "" {
+				response["annotationLoadError"] = annotationLoadError
 			}
 
-			writeJSON(w, http.StatusOK, map[string]any{
-				"annotations": loaded.Annotations,
-			})
+			writeJSON(w, http.StatusOK, response)
 		case http.MethodPut:
 			// Custom header blocks cross-site requests: browsers require CORS preflight
 			// for non-simple headers, and this server never enables CORS.

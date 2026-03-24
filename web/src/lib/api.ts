@@ -12,6 +12,7 @@ interface ErrorPayload {
 
 interface AnnotationsResponse {
   annotations: Annotation[];
+  annotationLoadError?: string;
 }
 
 function trimAnnotationPrefix(field: string): string {

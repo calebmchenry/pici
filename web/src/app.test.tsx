@@ -10,6 +10,8 @@ const DEFAULT_META: Meta = {
   storedWidth: 100,
   storedHeight: 100
 };
+const ANNOTATION_LOAD_WARNING =
+  "Existing annotations could not be loaded. The file may be malformed. Editing is disabled to prevent data loss.";
 
 class ResizeObserverMock {
   observe = vi.fn();
@@ -30,6 +32,8 @@ interface RenderOptions {
   session?: SessionInfo;
   annotationsByPath?: Record<string, Annotation[]>;
   metaByPath?: Record<string, Meta>;
+  metaAnnotationLoadErrorByPath?: Record<string, string>;
+  annotationsLoadErrorByPath?: Record<string, string>;
   onPut?: (request: { path: string; annotations: Annotation[]; headers: Headers }) => Response | Promise<Response>;
 }
 
@@ -63,6 +67,8 @@ function setupFetch(options: RenderOptions = {}) {
   if (!annotationsByPath[session.initialImage]) {
     annotationsByPath[session.initialImage] = [...(options.annotations ?? [])];
   }
+  const metaAnnotationLoadErrorByPath = { ...(options.metaAnnotationLoadErrorByPath ?? {}) };
+  const annotationsLoadErrorByPath = { ...(options.annotationsLoadErrorByPath ?? {}) };
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const requestURL =
@@ -80,10 +86,25 @@ function setupFetch(options: RenderOptions = {}) {
     }
 
     if (url === "/api/meta" && method === "GET") {
-      return jsonResponse(metaByPath[selectedPath] ?? { ...DEFAULT_META, image: selectedPath });
+      const metaResponse = metaByPath[selectedPath] ?? { ...DEFAULT_META, image: selectedPath };
+      const annotationLoadError = metaAnnotationLoadErrorByPath[selectedPath];
+      if (annotationLoadError) {
+        return jsonResponse({
+          ...metaResponse,
+          annotationLoadError
+        });
+      }
+      return jsonResponse(metaResponse);
     }
 
     if (url === "/api/annotations" && method === "GET") {
+      const annotationLoadError = annotationsLoadErrorByPath[selectedPath];
+      if (annotationLoadError) {
+        return jsonResponse({
+          annotations: [],
+          annotationLoadError
+        });
+      }
       return jsonResponse({ annotations: annotationsByPath[selectedPath] ?? [] });
     }
 
@@ -1138,6 +1159,143 @@ describe("App interactions", () => {
     });
 
     expect(screen.queryByLabelText("Directory images")).toBeNull();
+  });
+
+  it("renders image with warning when annotations cannot be parsed", async () => {
+    await renderApp({
+      metaAnnotationLoadErrorByPath: {
+        "sample.png": "parse annotation file: unexpected EOF"
+      },
+      annotationsLoadErrorByPath: {
+        "sample.png": "parse annotation file: unexpected EOF"
+      }
+    });
+
+    expect(screen.getByAltText("Target annotation")).toBeTruthy();
+    expect(screen.getByText(ANNOTATION_LOAD_WARNING)).toBeTruthy();
+    expect(screen.queryByText("Unable to load image data")).toBeNull();
+
+    const enabledInputs = screen
+      .queryAllByPlaceholderText("Add a comment")
+      .filter((element) => !(element as HTMLTextAreaElement).disabled);
+    expect(enabledInputs).toHaveLength(0);
+  });
+
+  it("disables all editing while annotationLoadError is present", async () => {
+    await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Locked note" }],
+      metaAnnotationLoadErrorByPath: {
+        "sample.png": "parse annotation file: unexpected EOF"
+      }
+    });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+    const textarea = screen.getByDisplayValue("Locked note") as HTMLTextAreaElement;
+    const deleteButton = screen.getByLabelText("Delete annotation") as HTMLButtonElement;
+    expect(textarea.disabled).toBe(true);
+    expect(deleteButton.disabled).toBe(true);
+
+    fireEvent.click(image, { clientX: 75, clientY: 75 });
+    fireEvent.click(screen.getByLabelText("Annotation 1"));
+    fireEvent.keyDown(document, { key: "Delete" });
+
+    await waitFor(() => {
+      expect(document.querySelectorAll("[data-annotation-id]").length).toBe(1);
+      const locked = screen.getByDisplayValue("Locked note") as HTMLTextAreaElement;
+      expect(locked.disabled).toBe(true);
+    });
+  });
+
+  it("does not fire PUT while annotationLoadError is present", async () => {
+    vi.useFakeTimers();
+    const { fetchMock } = await renderApp({
+      annotations: [{ id: "a-1", x: 20, y: 20, comment: "Locked note" }],
+      metaAnnotationLoadErrorByPath: {
+        "sample.png": "parse annotation file: unexpected EOF"
+      }
+    });
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+    fireEvent.click(image, { clientX: 80, clientY: 80 });
+    fireEvent.click(screen.getByLabelText("Annotation 1"));
+    fireEvent.keyDown(document, { key: "ArrowRight" });
+
+    await vi.advanceTimersByTimeAsync(1200);
+
+    const putCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(putCalls).toHaveLength(0);
+  });
+
+  it("stale dimension warning hidden during annotation recovery", async () => {
+    await renderApp({
+      meta: {
+        ...DEFAULT_META,
+        storedWidth: 0,
+        storedHeight: 0
+      },
+      metaAnnotationLoadErrorByPath: {
+        "sample.png": "parse annotation file: unexpected EOF"
+      },
+      annotationsLoadErrorByPath: {
+        "sample.png": "parse annotation file: unexpected EOF"
+      }
+    });
+
+    expect(screen.getByText(ANNOTATION_LOAD_WARNING)).toBeTruthy();
+    expect(screen.queryByText(/Marker placement may look different\./)).toBeNull();
+  });
+
+  it("clears warning after switching to healthy image", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [],
+        "bravo.png": [{ id: "b-1", x: 20, y: 20, comment: "Bravo note" }]
+      },
+      metaAnnotationLoadErrorByPath: {
+        "alpha.png": "parse annotation file: unexpected EOF"
+      },
+      annotationsLoadErrorByPath: {
+        "alpha.png": "parse annotation file: unexpected EOF"
+      }
+    });
+
+    expect(screen.getByText(ANNOTATION_LOAD_WARNING)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "bravo.png" }));
+
+    const bravoTextarea = (await screen.findByDisplayValue("Bravo note")) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(screen.queryByText(ANNOTATION_LOAD_WARNING)).toBeNull();
+      expect(bravoTextarea.disabled).toBe(false);
+    });
+  });
+
+  it("missing annotation file does not trigger warning", async () => {
+    await renderApp();
+
+    expect(screen.queryByText(ANNOTATION_LOAD_WARNING)).toBeNull();
+
+    const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+    setImageRect(image);
+    fireEvent.click(image, { clientX: 30, clientY: 30 });
+
+    await waitFor(() => {
+      expect(document.querySelectorAll("[data-annotation-id]").length).toBe(1);
+    });
   });
 
   it("switching images resets state and reloads per-image data", async () => {

@@ -25,6 +25,15 @@ type Annotation struct {
 	Comment string `json:"comment"`
 }
 
+func TryLoad(path string) (*File, string) {
+	loaded, err := Load(path)
+	if err == nil {
+		return loaded, ""
+	}
+
+	return &File{Annotations: []Annotation{}}, err.Error()
+}
+
 func Load(path string) (*File, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {

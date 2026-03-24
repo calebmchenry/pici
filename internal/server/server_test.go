@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -443,6 +444,304 @@ func TestPathAwareMetaEndpoint(t *testing.T) {
 	}
 	if got.StoredWidth != 5 || got.StoredHeight != 6 {
 		t.Fatalf("expected stored dimensions 5x6, got %dx%d", got.StoredWidth, got.StoredHeight)
+	}
+}
+
+func TestMetaWithMalformedAnnotationFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 37, 19); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	annotationPath := annotations.AnnotationPath(imagePath)
+	if err := os.WriteFile(annotationPath, []byte("{"), 0o644); err != nil {
+		t.Fatalf("write malformed annotation file: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	resp, err := http.Get(ts.URL + "/api/meta")
+	if err != nil {
+		t.Fatalf("request /api/meta: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	var got struct {
+		Width               int    `json:"width"`
+		Height              int    `json:"height"`
+		StoredWidth         int    `json:"storedWidth"`
+		StoredHeight        int    `json:"storedHeight"`
+		AnnotationLoadError string `json:"annotationLoadError"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode meta response: %v", err)
+	}
+
+	if got.Width != 37 || got.Height != 19 {
+		t.Fatalf("expected image dimensions 37x19, got %dx%d", got.Width, got.Height)
+	}
+	if got.StoredWidth != 0 || got.StoredHeight != 0 {
+		t.Fatalf("expected stored dimensions 0x0 on annotation load failure, got %dx%d", got.StoredWidth, got.StoredHeight)
+	}
+	if got.AnnotationLoadError == "" {
+		t.Fatal("expected annotationLoadError for malformed annotation file")
+	}
+}
+
+func TestMetaWithEmptyAnnotationFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 31, 17); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	annotationPath := annotations.AnnotationPath(imagePath)
+	if err := os.WriteFile(annotationPath, []byte{}, 0o644); err != nil {
+		t.Fatalf("write empty annotation file: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	resp, err := http.Get(ts.URL + "/api/meta")
+	if err != nil {
+		t.Fatalf("request /api/meta: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	var got struct {
+		StoredWidth         int    `json:"storedWidth"`
+		StoredHeight        int    `json:"storedHeight"`
+		AnnotationLoadError string `json:"annotationLoadError"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode meta response: %v", err)
+	}
+
+	if got.StoredWidth != 0 || got.StoredHeight != 0 {
+		t.Fatalf("expected stored dimensions 0x0 on annotation load failure, got %dx%d", got.StoredWidth, got.StoredHeight)
+	}
+	if got.AnnotationLoadError == "" {
+		t.Fatal("expected annotationLoadError for empty annotation file")
+	}
+}
+
+func TestMetaWithWrongShapeAnnotationFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 29, 13); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	annotationPath := annotations.AnnotationPath(imagePath)
+	if err := os.WriteFile(annotationPath, []byte("[]"), 0o644); err != nil {
+		t.Fatalf("write wrong-shape annotation file: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	resp, err := http.Get(ts.URL + "/api/meta")
+	if err != nil {
+		t.Fatalf("request /api/meta: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	var got struct {
+		StoredWidth         int    `json:"storedWidth"`
+		StoredHeight        int    `json:"storedHeight"`
+		AnnotationLoadError string `json:"annotationLoadError"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode meta response: %v", err)
+	}
+
+	if got.StoredWidth != 0 || got.StoredHeight != 0 {
+		t.Fatalf("expected stored dimensions 0x0 on annotation load failure, got %dx%d", got.StoredWidth, got.StoredHeight)
+	}
+	if got.AnnotationLoadError == "" {
+		t.Fatal("expected annotationLoadError for wrong-shape annotation file")
+	}
+}
+
+func TestMetaWithPermissionDeniedAnnotationFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permission semantics differ on windows")
+	}
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 23, 11); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	annotationPath := annotations.AnnotationPath(imagePath)
+	if err := os.WriteFile(annotationPath, []byte(`{"annotations":[]}`), 0o644); err != nil {
+		t.Fatalf("write annotation file: %v", err)
+	}
+	if err := os.Chmod(annotationPath, 0o000); err != nil {
+		t.Fatalf("chmod annotation file: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(annotationPath, 0o644)
+	})
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	resp, err := http.Get(ts.URL + "/api/meta")
+	if err != nil {
+		t.Fatalf("request /api/meta: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	var got struct {
+		StoredWidth         int    `json:"storedWidth"`
+		StoredHeight        int    `json:"storedHeight"`
+		AnnotationLoadError string `json:"annotationLoadError"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode meta response: %v", err)
+	}
+
+	if got.AnnotationLoadError == "" {
+		t.Skip("could not reproduce permission denied in this environment")
+	}
+	if !strings.Contains(strings.ToLower(got.AnnotationLoadError), "permission") {
+		t.Fatalf("expected permission error, got %q", got.AnnotationLoadError)
+	}
+	if got.StoredWidth != 0 || got.StoredHeight != 0 {
+		t.Fatalf("expected stored dimensions 0x0 on annotation load failure, got %dx%d", got.StoredWidth, got.StoredHeight)
+	}
+}
+
+func TestAnnotationsGetWithMalformedFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 37, 19); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	annotationPath := annotations.AnnotationPath(imagePath)
+	if err := os.WriteFile(annotationPath, []byte("{"), 0o644); err != nil {
+		t.Fatalf("write malformed annotation file: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	resp, err := http.Get(ts.URL + "/api/annotations")
+	if err != nil {
+		t.Fatalf("request /api/annotations: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	var got struct {
+		Annotations         []annotations.Annotation `json:"annotations"`
+		AnnotationLoadError string                   `json:"annotationLoadError"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode annotations response: %v", err)
+	}
+
+	if len(got.Annotations) != 0 {
+		t.Fatalf("expected empty annotations on load failure, got %#v", got.Annotations)
+	}
+	if got.AnnotationLoadError == "" {
+		t.Fatal("expected annotationLoadError for malformed annotation file")
+	}
+}
+
+func TestMissingAnnotationFileNotWarning(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 37, 19); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "file",
+		RootDir: dir,
+		Target:  imagePath,
+	})
+
+	resp, err := http.Get(ts.URL + "/api/annotations")
+	if err != nil {
+		t.Fatalf("request /api/annotations: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	var got map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode annotations response: %v", err)
+	}
+
+	rawAnnotations, ok := got["annotations"]
+	if !ok {
+		t.Fatalf("expected annotations field, got %#v", got)
+	}
+
+	annotationList, ok := rawAnnotations.([]any)
+	if !ok {
+		t.Fatalf("expected annotations to be array, got %#v", rawAnnotations)
+	}
+	if len(annotationList) != 0 {
+		t.Fatalf("expected empty annotations for missing file, got %#v", annotationList)
+	}
+
+	if _, hasWarning := got["annotationLoadError"]; hasWarning {
+		t.Fatalf("expected no annotationLoadError for missing file, got %#v", got["annotationLoadError"])
 	}
 }
 

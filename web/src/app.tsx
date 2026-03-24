@@ -66,7 +66,8 @@ export function App() {
   const [selectedImagePath, setSelectedImagePath] = useState<string | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [fatalLoadError, setFatalLoadError] = useState<string | null>(null);
+  const [annotationLoadError, setAnnotationLoadError] = useState<string | null>(null);
   const [imageUnavailable, setImageUnavailable] = useState(false);
   const [didLoadInitialData, setDidLoadInitialData] = useState(false);
   const [newestAnnotationId, setNewestAnnotationId] = useState<string | null>(null);
@@ -124,7 +125,8 @@ export function App() {
     setCanvasGeometry(EMPTY_GEOMETRY);
     setImageUnavailable(false);
     setStaleDismissed(false);
-    setLoadError(null);
+    setFatalLoadError(null);
+    setAnnotationLoadError(null);
     setDidLoadInitialData(false);
     setForcedStackedLayout(false);
     setLayoutTick((current) => current + 1);
@@ -145,14 +147,19 @@ export function App() {
       setMeta(metaResponse);
       setAnnotationsState(annotationsResponse.annotations);
       resetHistoryRef.current(annotationsResponse.annotations);
-      setLoadError(null);
+      setFatalLoadError(null);
+
+      const warning =
+        metaResponse.annotationLoadError || annotationsResponse.annotationLoadError || null;
+      setAnnotationLoadError(warning);
     } catch (error) {
       if (loadRequestIdRef.current !== requestId) {
         return;
       }
 
-      const message = error instanceof Error ? error.message : "Failed to load annotation data";
-      setLoadError(message);
+      const message = error instanceof Error ? error.message : "Failed to load image data";
+      setFatalLoadError(message);
+      setAnnotationLoadError(null);
     } finally {
       if (loadRequestIdRef.current === requestId) {
         setDidLoadInitialData(true);
@@ -180,8 +187,9 @@ export function App() {
           return;
         }
 
-        const message = error instanceof Error ? error.message : "Failed to load annotation data";
-        setLoadError(message);
+        const message = error instanceof Error ? error.message : "Failed to load image data";
+        setFatalLoadError(message);
+        setAnnotationLoadError(null);
         setDidLoadInitialData(true);
       }
     };
@@ -306,7 +314,12 @@ export function App() {
     [clearPendingCommentHistoryPush, queueLayoutTick, setAnnotationsState]
   );
 
-  const canEdit = selectedImagePath !== null && didLoadInitialData && loadError === null && !imageUnavailable;
+  const canEdit =
+    selectedImagePath !== null &&
+    didLoadInitialData &&
+    fatalLoadError === null &&
+    annotationLoadError === null &&
+    !imageUnavailable;
   const { push: pushHistory, reset: resetHistory } = useUndoRedo<Annotation[]>({
     enabled: canEdit,
     maxDepth: 50,
@@ -835,10 +848,19 @@ export function App() {
         </div>
       </header>
 
-      {loadError ? (
+      {fatalLoadError ? (
         <section className="error-panel" role="alert">
-          <h2>Unable to load annotations</h2>
-          <p>{loadError}</p>
+          <h2>Unable to load image data</h2>
+          <p>{fatalLoadError}</p>
+        </section>
+      ) : null}
+
+      {annotationLoadError && meta ? (
+        <section className="annotation-warning-panel" role="status">
+          <p>
+            Existing annotations could not be loaded. The file may be malformed. Editing is disabled
+            to prevent data loss.
+          </p>
         </section>
       ) : null}
 

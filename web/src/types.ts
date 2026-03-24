@@ -11,6 +11,7 @@ export interface Meta {
   height: number;
   storedWidth: number;
   storedHeight: number;
+  annotationLoadError?: string;
 }
 
 export interface FileEntry {

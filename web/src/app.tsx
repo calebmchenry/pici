@@ -548,6 +548,27 @@ export function App() {
         return;
       }
 
+      if ((event.key === "[" || event.key === "]") && session?.mode === "directory" && selectedImagePath) {
+        const files = session.files ?? [];
+        if (files.length <= 1) {
+          return;
+        }
+
+        const selectedIndex = files.findIndex((file) => file.path === selectedImagePath);
+        if (selectedIndex === -1) {
+          return;
+        }
+
+        const nextIndex = event.key === "]" ? selectedIndex + 1 : selectedIndex - 1;
+        if (nextIndex < 0 || nextIndex >= files.length) {
+          return;
+        }
+
+        event.preventDefault();
+        handleImageSelect(files[nextIndex].path);
+        return;
+      }
+
       if (!selectedAnnotationId) {
         return;
       }
@@ -594,10 +615,13 @@ export function App() {
     canEdit,
     clearPendingCommentHistoryPush,
     handleDelete,
+    handleImageSelect,
     meta,
     pendingPlacementId,
     queueLayoutTick,
+    selectedImagePath,
     selectedAnnotationId,
+    session,
     setAnnotationsState
   ]);
 

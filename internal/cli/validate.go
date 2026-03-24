@@ -9,27 +9,60 @@ import (
 
 func newValidateCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:   "validate <file>",
+		Use:   "validate <file|dir> [file|dir...]",
 		Short: "Validate a .pici.json file",
-		Args:  cobra.ExactArgs(1),
+		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			result := annotations.Validate(args[0])
-
-			for _, warning := range result.Warnings {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", formatValidationIssue(warning))
-			}
-			for _, validationErr := range result.Errors {
-				fmt.Fprintln(cmd.ErrOrStderr(), formatValidationIssue(validationErr))
+			targets, discoveredDirectory, err := resolveAnnotationTargets(args, cmd.ErrOrStderr())
+			if err != nil {
+				return err
 			}
 
-			if !result.IsValid() {
+			if discoveredDirectory && len(targets) == 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "no .pici.json files found")
+				return nil
+			}
+
+			multipleTargets := len(targets) > 1
+			hadValidationErrors := false
+			for index, target := range targets {
+				if multipleTargets {
+					if index > 0 {
+						fmt.Fprintln(cmd.OutOrStdout())
+					}
+					fmt.Fprintf(cmd.OutOrStdout(), "# %s\n", target.DisplayPath)
+				}
+
+				result := annotations.Validate(target.Path)
+				for _, warning := range result.Warnings {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", withIssuePrefix(target.DisplayPath, multipleTargets, formatValidationIssue(warning)))
+				}
+				for _, validationErr := range result.Errors {
+					fmt.Fprintln(cmd.ErrOrStderr(), withIssuePrefix(target.DisplayPath, multipleTargets, formatValidationIssue(validationErr)))
+				}
+
+				if !result.IsValid() {
+					hadValidationErrors = true
+					continue
+				}
+
+				fmt.Fprintln(cmd.OutOrStdout(), "valid")
+			}
+
+			if hadValidationErrors {
 				return errCommandFailed
 			}
 
-			fmt.Fprintln(cmd.OutOrStdout(), "valid")
 			return nil
 		},
 	}
+}
+
+func withIssuePrefix(path string, enabled bool, issue string) string {
+	if !enabled {
+		return issue
+	}
+	return fmt.Sprintf("%s: %s", path, issue)
 }
 
 func formatValidationIssue(issue annotations.ValidationError) string {

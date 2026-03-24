@@ -3,13 +3,10 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/calebmchenry/pici/internal/annotations"
 	"github.com/calebmchenry/pici/internal/server"
@@ -18,8 +15,6 @@ import (
 
 var startServer = server.Start
 var createListener = net.Listen
-
-const maxDiscoveryDepth = 10
 
 func newAnnotateCommand() *cobra.Command {
 	var port int
@@ -159,92 +154,6 @@ func resolveDirectoryOptions(rootDir string, outDir string) (server.SessionOptio
 		Images:  images,
 		OutDir:  outDir,
 	}, nil
-}
-
-func discoverDirectoryImages(rootDir string, outDir string) ([]string, error) {
-	rootAbs, err := filepath.Abs(rootDir)
-	if err != nil {
-		return nil, fmt.Errorf("resolve target directory: %w", err)
-	}
-
-	outAbs := ""
-	if outDir != "" {
-		outAbs, err = filepath.Abs(outDir)
-		if err != nil {
-			return nil, fmt.Errorf("resolve out directory: %w", err)
-		}
-	}
-	skipOutDir := outAbs != "" && isPathWithinRoot(outAbs, rootAbs)
-
-	images := []string{}
-	walkErr := filepath.WalkDir(rootAbs, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrPermission) || errors.Is(err, os.ErrPermission) {
-				fmt.Fprintf(os.Stderr, "warning: skipping %s: %v\n", path, err)
-				return fs.SkipDir
-			}
-			return fmt.Errorf("walk directory %s: %w", path, err)
-		}
-
-		if path == rootAbs {
-			return nil
-		}
-
-		if entry.Type()&os.ModeSymlink != 0 {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-
-		relPath, err := filepath.Rel(rootAbs, path)
-		if err != nil {
-			return fmt.Errorf("resolve relative path %s: %w", path, err)
-		}
-		if pathDepth(relPath) > maxDiscoveryDepth {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-
-		if entry.IsDir() {
-			if strings.HasPrefix(entry.Name(), ".") || entry.Name() == "node_modules" {
-				return fs.SkipDir
-			}
-			if skipOutDir && path == outAbs {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !annotations.IsSupportedImageExtension(entry.Name()) {
-			return nil
-		}
-
-		images = append(images, filepath.ToSlash(relPath))
-		return nil
-	})
-	if walkErr != nil {
-		return nil, walkErr
-	}
-
-	sort.Strings(images)
-	return images, nil
-}
-
-func pathDepth(path string) int {
-	cleaned := filepath.Clean(path)
-	if cleaned == "." {
-		return 0
-	}
-	return strings.Count(cleaned, string(os.PathSeparator)) + 1
-}
-
-func isPathWithinRoot(path string, root string) bool {
-	if path == root {
-		return true
-	}
-	return strings.HasPrefix(path, root+string(os.PathSeparator))
 }
 
 func resolveOutputDirectory(outDir string) (string, error) {

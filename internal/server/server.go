@@ -1,10 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io/fs"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -13,6 +17,7 @@ import (
 
 	"github.com/calebmchenry/pici/internal/annotations"
 	"github.com/calebmchenry/pici/web"
+	xdraw "golang.org/x/image/draw"
 )
 
 type SessionOptions struct {
@@ -32,6 +37,8 @@ type handlerSession struct {
 var serve = func(server *http.Server, listener net.Listener) error {
 	return server.Serve(listener)
 }
+
+const maxThumbnailDimension = 48
 
 func Handler(options SessionOptions) (http.Handler, error) {
 	session, err := newHandlerSession(options)
@@ -103,6 +110,43 @@ func Handler(options SessionOptions) (http.Handler, error) {
 		}
 
 		http.ServeFile(w, r, imagePath)
+	})
+
+	mux.HandleFunc("/api/thumbnail", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/thumbnail" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			writeMethodNotAllowed(w, r.Method, http.MethodGet)
+			return
+		}
+
+		imagePath, _, err := session.resolveImagePath(r.URL.Query().Get("path"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": err.Error(),
+			})
+			return
+		}
+
+		thumbnail, err := encodeThumbnail(imagePath, maxThumbnailDimension)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				writeJSON(w, http.StatusNotFound, map[string]string{
+					"error": "image not found",
+				})
+				return
+			}
+
+			writeServerError(w, fmt.Errorf("build thumbnail: %w", err))
+			return
+		}
+
+		w.Header().Set("Cache-Control", "max-age=3600")
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(thumbnail)
 	})
 
 	mux.HandleFunc("/api/meta", func(w http.ResponseWriter, r *http.Request) {
@@ -376,4 +420,66 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	if err := json.NewEncoder(w).Encode(payload); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
+}
+
+func encodeThumbnail(imagePath string, maxDimension int) ([]byte, error) {
+	sourceFile, err := os.Open(imagePath)
+	if err != nil {
+		return nil, fmt.Errorf("open image: %w", err)
+	}
+	defer sourceFile.Close()
+
+	sourceImage, _, err := image.Decode(sourceFile)
+	if err != nil {
+		return nil, fmt.Errorf("decode image: %w", err)
+	}
+
+	thumbnailImage := resizeToFit(sourceImage, maxDimension)
+
+	var output bytes.Buffer
+	if err := jpeg.Encode(&output, thumbnailImage, &jpeg.Options{Quality: 82}); err != nil {
+		return nil, fmt.Errorf("encode jpeg: %w", err)
+	}
+
+	return output.Bytes(), nil
+}
+
+func resizeToFit(source image.Image, maxDimension int) image.Image {
+	bounds := source.Bounds()
+	width := bounds.Dx()
+	height := bounds.Dy()
+	if width <= 0 || height <= 0 || maxDimension <= 0 {
+		return source
+	}
+
+	targetWidth, targetHeight := fitWithinMaxDimension(width, height, maxDimension)
+	if targetWidth == width && targetHeight == height {
+		return source
+	}
+
+	resized := image.NewRGBA(image.Rect(0, 0, targetWidth, targetHeight))
+	xdraw.ApproxBiLinear.Scale(resized, resized.Bounds(), source, bounds, xdraw.Over, nil)
+	return resized
+}
+
+func fitWithinMaxDimension(width int, height int, maxDimension int) (int, int) {
+	longestSide := width
+	if height > longestSide {
+		longestSide = height
+	}
+	if longestSide <= maxDimension {
+		return width, height
+	}
+
+	scale := float64(maxDimension) / float64(longestSide)
+	scaledWidth := int(math.Round(float64(width) * scale))
+	scaledHeight := int(math.Round(float64(height) * scale))
+	if scaledWidth < 1 {
+		scaledWidth = 1
+	}
+	if scaledHeight < 1 {
+		scaledHeight = 1
+	}
+
+	return scaledWidth, scaledHeight
 }

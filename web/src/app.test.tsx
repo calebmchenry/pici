@@ -202,6 +202,12 @@ function setImageRect(image: HTMLImageElement, width = 100, height = 100) {
   } as DOMRect);
 }
 
+function selectedImagePathFromCanvas(): string | null {
+  const image = screen.getByAltText("Target annotation") as HTMLImageElement;
+  const rawSrc = image.getAttribute("src") ?? "";
+  return new URL(rawSrc, "http://localhost").searchParams.get("path");
+}
+
 describe("App interactions", () => {
   beforeEach(() => {
     setupBrowserMocks();
@@ -751,6 +757,132 @@ describe("App interactions", () => {
 
     await waitFor(() => {
       expect(screen.getByLabelText("Reset zoom").textContent).toBe("100%");
+    });
+  });
+
+  it("switches to the next directory image with ]", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" },
+          { name: "charlie.png", path: "charlie.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" },
+        "charlie.png": { ...DEFAULT_META, image: "charlie.png" }
+      }
+    });
+
+    fireEvent.keyDown(document, { key: "]" });
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("bravo.png");
+    });
+  });
+
+  it("switches to the previous directory image with [", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "bravo.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" },
+          { name: "charlie.png", path: "charlie.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" },
+        "charlie.png": { ...DEFAULT_META, image: "charlie.png" }
+      }
+    });
+
+    fireEvent.keyDown(document, { key: "[" });
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("alpha.png");
+    });
+  });
+
+  it("does not wrap at directory boundaries for [ and ]", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      }
+    });
+
+    fireEvent.keyDown(document, { key: "[" });
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("alpha.png");
+    });
+
+    fireEvent.keyDown(document, { key: "]" });
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("bravo.png");
+    });
+
+    fireEvent.keyDown(document, { key: "]" });
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("bravo.png");
+    });
+  });
+
+  it("suppresses [ and ] navigation while textarea is focused", async () => {
+    await renderApp({
+      session: {
+        mode: "directory",
+        initialImage: "alpha.png",
+        files: [
+          { name: "alpha.png", path: "alpha.png" },
+          { name: "bravo.png", path: "bravo.png" }
+        ]
+      },
+      metaByPath: {
+        "alpha.png": { ...DEFAULT_META, image: "alpha.png" },
+        "bravo.png": { ...DEFAULT_META, image: "bravo.png" }
+      },
+      annotationsByPath: {
+        "alpha.png": [{ id: "a-1", x: 20, y: 20, comment: "Alpha note" }],
+        "bravo.png": []
+      }
+    });
+
+    const textarea = (await screen.findByDisplayValue("Alpha note")) as HTMLTextAreaElement;
+    textarea.focus();
+    fireEvent.keyDown(document, { key: "]" });
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("alpha.png");
+      expect(screen.getByDisplayValue("Alpha note")).toBeTruthy();
+    });
+  });
+
+  it("does not navigate with [ or ] in single-file mode", async () => {
+    await renderApp({
+      session: {
+        mode: "file",
+        initialImage: "sample.png"
+      }
+    });
+
+    fireEvent.keyDown(document, { key: "]" });
+    fireEvent.keyDown(document, { key: "[" });
+
+    await waitFor(() => {
+      expect(selectedImagePathFromCanvas()).toBe("sample.png");
     });
   });
 

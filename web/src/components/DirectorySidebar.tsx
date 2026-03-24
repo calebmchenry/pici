@@ -113,10 +113,16 @@ export function DirectorySidebar(props: DirectorySidebarProps) {
             type="button"
             className={classNames("sidebar-file-button", isActive && "sidebar-file-button-active")}
             style={rowStyle}
+            aria-label={node.name}
             aria-pressed={isActive}
             onClick={() => props.onSelect(filePath)}
           >
-            <span className="sidebar-file-icon" aria-hidden="true" />
+            <img
+              className="sidebar-thumbnail"
+              src={`/api/thumbnail?path=${encodeURIComponent(filePath)}`}
+              loading="lazy"
+              alt={node.name}
+            />
             <span className="sidebar-node-label">{node.name}</span>
           </button>
         </li>

@@ -21,6 +21,14 @@ describe("DirectorySidebar", () => {
     expect(screen.queryByRole("button", { name: "bravo.png" })).toBeNull();
   });
 
+  it("renders thumbnail URLs for visible files", () => {
+    render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
+
+    const thumbnail = screen.getByRole("img", { name: "alpha.png" });
+    expect(thumbnail.getAttribute("src")).toBe("/api/thumbnail?path=alpha.png");
+    expect(thumbnail.getAttribute("loading")).toBe("lazy");
+  });
+
   it("expands and collapses folders", () => {
     render(<DirectorySidebar files={FILES} currentPath="alpha.png" onSelect={vi.fn()} />);
 

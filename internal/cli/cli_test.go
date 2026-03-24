@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -162,6 +163,162 @@ func TestValidateCommandMissingFile(t *testing.T) {
 	}
 }
 
+func TestValidateCommandDirectoryAllValid(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	firstPath := writeCLIAnnotationFixture(t, root, "alpha.png", []annotations.Annotation{
+		{ID: "a1", X: 1, Y: 2, Comment: "alpha"},
+	})
+	secondPath := writeCLIAnnotationFixture(t, root, "nested/bravo.png", []annotations.Annotation{
+		{ID: "b1", X: 3, Y: 4, Comment: "bravo"},
+	})
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "validate", root)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	expectedFirstHeader := "# " + filepath.ToSlash(firstPath)
+	expectedSecondHeader := "# " + filepath.ToSlash(secondPath)
+	if !strings.Contains(stdout, expectedFirstHeader) || !strings.Contains(stdout, expectedSecondHeader) {
+		t.Fatalf("expected headers for both files\ngot:\n%s", stdout)
+	}
+	if strings.Count(stdout, "valid") != 2 {
+		t.Fatalf("expected two valid lines, got output:\n%s", stdout)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestValidateCommandDirectoryContinuesAfterInvalidFile(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	validPath := writeCLIAnnotationFixture(t, root, "alpha.png", []annotations.Annotation{
+		{ID: "a1", X: 1, Y: 2, Comment: "alpha"},
+	})
+	invalidPath := filepath.Join(root, "broken.pici.json")
+	invalidJSON := `{
+  "$schema": "https://github.com/calebmchenry/pici/blob/main/pici.schema.json",
+  "image": "missing.png",
+  "width": "wide",
+  "height": 6,
+  "annotations": []
+}`
+	if err := os.WriteFile(invalidPath, []byte(invalidJSON), 0o644); err != nil {
+		t.Fatalf("write invalid annotation file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "validate", root)
+	if !errors.Is(err, errCommandFailed) {
+		t.Fatalf("expected errCommandFailed, got %v", err)
+	}
+
+	if !strings.Contains(stdout, "# "+filepath.ToSlash(validPath)) || !strings.Contains(stdout, "# "+filepath.ToSlash(invalidPath)) {
+		t.Fatalf("expected output to include both headers\ngot:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "valid") {
+		t.Fatalf("expected valid file to still be reported, got:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "width") {
+		t.Fatalf("expected width validation error, got %q", stderr)
+	}
+}
+
+func TestValidateCommandDirectoryNoAnnotationFiles(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	if err := writeCLIImage(filepath.Join(root, "photo.png")); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "validate", root)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if strings.TrimSpace(stdout) != "no .pici.json files found" {
+		t.Fatalf("unexpected stdout %q", strings.TrimSpace(stdout))
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestValidateCommandMixedFileAndDirectory(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeCLIAnnotationFixture(t, root, "alpha.png", []annotations.Annotation{
+		{ID: "a1", X: 1, Y: 2, Comment: "alpha"},
+	})
+
+	invalidPath := filepath.Join(t.TempDir(), "invalid.pici.json")
+	invalidJSON := `{
+  "$schema": "https://github.com/calebmchenry/pici/blob/main/pici.schema.json",
+  "image": "photo.png",
+  "width": "wide",
+  "height": 6,
+  "annotations": []
+}`
+	if err := os.WriteFile(invalidPath, []byte(invalidJSON), 0o644); err != nil {
+		t.Fatalf("write invalid annotation file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "validate", invalidPath, root)
+	if !errors.Is(err, errCommandFailed) {
+		t.Fatalf("expected errCommandFailed, got %v", err)
+	}
+	if !strings.Contains(stdout, "valid") {
+		t.Fatalf("expected valid file in directory to still be processed, got:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "width") {
+		t.Fatalf("expected invalid file error, got %q", stderr)
+	}
+}
+
+func TestValidateCommandDirectoryPermissionDeniedWarning(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("permission denied walk behavior is platform-specific")
+	}
+
+	root := t.TempDir()
+	writeCLIAnnotationFixture(t, root, "alpha.png", []annotations.Annotation{
+		{ID: "a1", X: 1, Y: 2, Comment: "alpha"},
+	})
+
+	lockedDir := filepath.Join(root, "locked")
+	if err := os.MkdirAll(lockedDir, 0o755); err != nil {
+		t.Fatalf("create locked dir: %v", err)
+	}
+	if err := writeCLIImage(filepath.Join(lockedDir, "hidden.png")); err != nil {
+		t.Fatalf("write hidden image: %v", err)
+	}
+	if err := os.Chmod(lockedDir, 0o000); err != nil {
+		t.Skipf("unable to enforce permission denied directory: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(lockedDir, 0o755)
+	})
+
+	cmd := NewRootCommand()
+	_, stderr, err := executeCommand(cmd, "validate", root)
+	if err != nil {
+		t.Fatalf("expected no error despite permission denied child dir, got %v", err)
+	}
+	if !strings.Contains(stderr, "warning: skipping") {
+		t.Fatalf("expected permission warning, got %q", stderr)
+	}
+}
+
 func TestCatCommandValidFile(t *testing.T) {
 	t.Parallel()
 
@@ -249,6 +406,85 @@ func TestCatCommandMissingFile(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "read annotation file") {
 		t.Fatalf("expected stderr to contain read error, got %q", stderr)
+	}
+}
+
+func TestCatCommandDirectoryOutputsHeadersInSortedOrder(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	firstPath := writeCLIAnnotationFixture(t, root, "b.png", []annotations.Annotation{
+		{ID: "b1", X: 2, Y: 3, Comment: "bravo"},
+	})
+	secondPath := writeCLIAnnotationFixture(t, root, "a.png", []annotations.Annotation{
+		{ID: "a1", X: 1, Y: 2, Comment: "alpha"},
+	})
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "cat", root)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	firstHeader := "# " + filepath.ToSlash(secondPath)
+	secondHeader := "# " + filepath.ToSlash(firstPath)
+	firstIndex := strings.Index(stdout, firstHeader)
+	secondIndex := strings.Index(stdout, secondHeader)
+	if firstIndex == -1 || secondIndex == -1 {
+		t.Fatalf("expected both headers in output, got:\n%s", stdout)
+	}
+	if firstIndex >= secondIndex {
+		t.Fatalf("expected sorted header order, got:\n%s", stdout)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestCatCommandDirectoryNoAnnotationFiles(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	if err := writeCLIImage(filepath.Join(root, "photo.png")); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "cat", root)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if strings.TrimSpace(stdout) != "no .pici.json files found" {
+		t.Fatalf("unexpected stdout %q", strings.TrimSpace(stdout))
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Fatalf("expected empty stderr, got %q", strings.TrimSpace(stderr))
+	}
+}
+
+func TestCatCommandMixedFileAndDirectory(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeCLIAnnotationFixture(t, root, "alpha.png", []annotations.Annotation{
+		{ID: "a1", X: 1, Y: 2, Comment: "alpha"},
+	})
+
+	invalidPath := filepath.Join(t.TempDir(), "invalid.pici.json")
+	if err := os.WriteFile(invalidPath, []byte("{not-json"), 0o644); err != nil {
+		t.Fatalf("write invalid annotation file: %v", err)
+	}
+
+	cmd := NewRootCommand()
+	stdout, stderr, err := executeCommand(cmd, "cat", invalidPath, root)
+	if !errors.Is(err, errCommandFailed) {
+		t.Fatalf("expected errCommandFailed, got %v", err)
+	}
+	if !strings.Contains(stdout, "Image: alpha.png") {
+		t.Fatalf("expected directory file output to still be printed, got:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "parse annotation file") {
+		t.Fatalf("expected parse error for invalid file, got %q", stderr)
 	}
 }
 
@@ -811,4 +1047,33 @@ func writeCLIImage(path string) error {
 	}
 
 	return png.Encode(file, img)
+}
+
+func writeCLIAnnotationFixture(
+	t *testing.T,
+	root string,
+	relativeImagePath string,
+	annotationsList []annotations.Annotation,
+) string {
+	t.Helper()
+
+	imagePath := filepath.Join(root, filepath.FromSlash(relativeImagePath))
+	if err := os.MkdirAll(filepath.Dir(imagePath), 0o755); err != nil {
+		t.Fatalf("create image fixture directory: %v", err)
+	}
+	if err := writeCLIImage(imagePath); err != nil {
+		t.Fatalf("write image fixture: %v", err)
+	}
+
+	annotationPath := annotations.AnnotationPath(imagePath)
+	if err := annotations.Save(annotationPath, &annotations.File{
+		Image:       filepath.Base(imagePath),
+		Width:       8,
+		Height:      6,
+		Annotations: annotationsList,
+	}); err != nil {
+		t.Fatalf("save annotation fixture: %v", err)
+	}
+
+	return annotationPath
 }

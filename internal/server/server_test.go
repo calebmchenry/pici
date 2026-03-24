@@ -186,6 +186,205 @@ func TestPathAwareImageEndpointNestedPath(t *testing.T) {
 	}
 }
 
+func TestThumbnailEndpointReturnsResizedJPEG(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 120, 60); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  imagePath,
+		Images:  []string{"photo.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/thumbnail?path=photo.png")
+	if err != nil {
+		t.Fatalf("request /api/thumbnail: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+	if contentType := resp.Header.Get("Content-Type"); contentType != "image/jpeg" {
+		t.Fatalf("expected image/jpeg content type, got %q", contentType)
+	}
+	if cacheControl := resp.Header.Get("Cache-Control"); cacheControl != "max-age=3600" {
+		t.Fatalf("expected max-age=3600 cache control, got %q", cacheControl)
+	}
+
+	config, format, err := image.DecodeConfig(resp.Body)
+	if err != nil {
+		t.Fatalf("decode thumbnail config: %v", err)
+	}
+	if format != "jpeg" {
+		t.Fatalf("expected jpeg format, got %q", format)
+	}
+	if config.Width != 48 || config.Height != 24 {
+		t.Fatalf("expected resized 48x24 thumbnail, got %dx%d", config.Width, config.Height)
+	}
+}
+
+func TestThumbnailEndpointTraversalRejection(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 15, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  imagePath,
+		Images:  []string{"photo.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/thumbnail?path=../etc/passwd")
+	if err != nil {
+		t.Fatalf("request /api/thumbnail traversal path: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", resp.StatusCode)
+	}
+}
+
+func TestThumbnailEndpointMissingFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 15, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  imagePath,
+		Images:  []string{"photo.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/thumbnail?path=missing.png")
+	if err != nil {
+		t.Fatalf("request /api/thumbnail missing path: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected status 404, got %d", resp.StatusCode)
+	}
+}
+
+func TestThumbnailEndpointRejectsNonImageExtension(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 15, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	textPath := filepath.Join(dir, "readme.txt")
+	if err := os.WriteFile(textPath, []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write readme: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  imagePath,
+		Images:  []string{"photo.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/thumbnail?path=readme.txt")
+	if err != nil {
+		t.Fatalf("request /api/thumbnail unsupported path: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", resp.StatusCode)
+	}
+}
+
+func TestThumbnailEndpointSymlinkTraversalRejection(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	outsideDir := t.TempDir()
+
+	imagePath := filepath.Join(root, "photo.png")
+	if err := writePNG(imagePath, 15, 9); err != nil {
+		t.Fatalf("write root image: %v", err)
+	}
+	outsideImage := filepath.Join(outsideDir, "outside.png")
+	if err := writePNG(outsideImage, 30, 18); err != nil {
+		t.Fatalf("write outside image: %v", err)
+	}
+
+	linkPath := filepath.Join(root, "escape.png")
+	if err := os.Symlink(outsideImage, linkPath); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: root,
+		Target:  imagePath,
+		Images:  []string{"photo.png", "escape.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/thumbnail?path=escape.png")
+	if err != nil {
+		t.Fatalf("request /api/thumbnail for symlink path: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", resp.StatusCode)
+	}
+}
+
+func TestThumbnailEndpointDecodeFailureReturnsServerError(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "photo.png")
+	if err := writePNG(imagePath, 15, 9); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+
+	brokenPath := filepath.Join(dir, "broken.png")
+	if err := os.WriteFile(brokenPath, []byte("not-an-image"), 0o644); err != nil {
+		t.Fatalf("write broken image file: %v", err)
+	}
+
+	ts := newTestServer(t, SessionOptions{
+		Mode:    "directory",
+		RootDir: dir,
+		Target:  imagePath,
+		Images:  []string{"photo.png", "broken.png"},
+	})
+
+	resp, err := http.Get(ts.URL + "/api/thumbnail?path=broken.png")
+	if err != nil {
+		t.Fatalf("request /api/thumbnail broken image: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("expected status 500, got %d", resp.StatusCode)
+	}
+}
+
 func TestPathAwareMetaEndpoint(t *testing.T) {
 	t.Parallel()
 

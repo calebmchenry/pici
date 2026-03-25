@@ -584,6 +584,15 @@ export function App() {
     [cardsToRender, isAnnotationVisible]
   );
 
+  // Track the last geometry observed while in desktop (non-stacked) mode.
+  // When forcedStackedLayout is active, the geometry changes (image takes full
+  // width), so we must use the saved desktop geometry to decide whether cards
+  // can fit — otherwise the check oscillates between layouts every frame.
+  const desktopGeometryRef = useRef(canvasGeometry);
+  if (!forcedStackedLayout && !viewportStackedLayout) {
+    desktopGeometryRef.current = canvasGeometry;
+  }
+
   useEffect(() => {
     if (
       !meta ||
@@ -602,13 +611,15 @@ export function App() {
       return;
     }
 
+    // Always use desktop geometry for the layout check to avoid oscillation.
+    const geo = desktopGeometryRef.current;
     const anchors = cardsInView.map(({ annotation }) => ({
       id: annotation.id,
-      x: canvasGeometry.imageRect.left + (annotation.x / meta.width) * canvasGeometry.imageRect.width,
-      y: canvasGeometry.imageRect.top + (annotation.y / meta.height) * canvasGeometry.imageRect.height
+      x: geo.imageRect.left + (annotation.x / meta.width) * geo.imageRect.width,
+      y: geo.imageRect.top + (annotation.y / meta.height) * geo.imageRect.height
     }));
 
-    const nextLayout = layoutCommentCards(anchors, cardSizeByIdRef.current, canvasGeometry, {
+    const nextLayout = layoutCommentCards(anchors, cardSizeByIdRef.current, geo, {
       minGap: 14,
       defaultCardSize: { width: 250, height: 130 }
     });
